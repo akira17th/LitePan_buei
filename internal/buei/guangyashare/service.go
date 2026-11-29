@@ -715,6 +715,33 @@ func (s *Service) Transfer(ctx context.Context, in TransferInput) (out *Transfer
 		})
 		return runErr
 	})
+	// #region buei:ingest preset-before-execute
+	// 先落库本次选项：入库失败时也能保留设置（与夸克入库一致），这里先写一次，
+	// 后面的成功路径会再写一次（幂等，包含实际落盘目录）。
+	// 任务提交成功即记录目标预设；completed=false 只表示等待超时，任务通常仍在执行。
+	storedTitle := sanitizeFolderName(in.Title)
+	if len(targetPath) > 0 {
+		storedTitle = targetPath[0]
+	}
+	s.saveBrowsePath(ctx, linkID, in.BrowsePath)
+	s.saveRenameReplace(ctx, linkID, in.RenameReplace)
+	s.saveDestination(ctx, linkID, &domain.GuangyaShareDestination{
+		AccountID:     in.AccountID,
+		ParentID:      strings.TrimSpace(in.ParentID),
+		BasePath:      normalizeDestinationBasePath(in.BasePath),
+		BaseDirs:      append([]string(nil), in.BaseDirs...),
+		Title:         storedTitle,
+		Season:        clampShareSeason(in.Season),
+		IsSeries:      in.IsSeries,
+		AutoStrm:      in.AutoStrm,
+		AutoScrape:    in.AutoScrape,
+		ScrapeTaskID:  in.ScrapeTaskID,
+		RefreshEmby:   in.RefreshEmby,
+		EmbyConfigID:  strings.TrimSpace(in.EmbyConfigID),
+		EmbyMode:      normalizeEmbyMode(in.EmbyMode),
+		EmbyLibraryID: strings.TrimSpace(in.EmbyLibraryID),
+	})
+	// #endregion buei:ingest preset-before-execute
 	if err != nil {
 		return nil, err
 	}
@@ -768,30 +795,6 @@ func (s *Service) Transfer(ctx context.Context, in TransferInput) (out *Transfer
 		result.StrmScheduled = in.AutoStrm
 		result.EmbyScheduled = actions.emby.enabled
 	}
-
-	// 任务提交成功即记录目标预设；completed=false 只表示等待超时，任务通常仍在执行。
-	storedTitle := sanitizeFolderName(in.Title)
-	if len(targetPath) > 0 {
-		storedTitle = targetPath[0]
-	}
-	s.saveBrowsePath(ctx, linkID, in.BrowsePath)
-	s.saveRenameReplace(ctx, linkID, in.RenameReplace)
-	s.saveDestination(ctx, linkID, &domain.GuangyaShareDestination{
-		AccountID:     in.AccountID,
-		ParentID:      strings.TrimSpace(in.ParentID),
-		BasePath:      normalizeDestinationBasePath(in.BasePath),
-		BaseDirs:      append([]string(nil), in.BaseDirs...),
-		Title:         storedTitle,
-		Season:        clampShareSeason(in.Season),
-		IsSeries:      in.IsSeries,
-		AutoStrm:      in.AutoStrm,
-		AutoScrape:    in.AutoScrape,
-		ScrapeTaskID:  in.ScrapeTaskID,
-		RefreshEmby:   in.RefreshEmby,
-		EmbyConfigID:  strings.TrimSpace(in.EmbyConfigID),
-		EmbyMode:      normalizeEmbyMode(in.EmbyMode),
-		EmbyLibraryID: strings.TrimSpace(in.EmbyLibraryID),
-	})
 
 	if !completed {
 		s.log.Info("光鸭分享转存任务等待超时，任务可能仍在执行", "account_id", in.AccountID, "task_id", taskID, "count", len(fileIDs))

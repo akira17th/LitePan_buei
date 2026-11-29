@@ -32,6 +32,9 @@ type fakeFlashDeps struct {
 	downloads []string
 	flashed   []string
 	uploaded  []string
+	// remote 记录按指纹秒传的请求（迅雷分享 / 秒传 JSON）。
+	remote     []driver.RemoteFlashRequest
+	remoteMiss map[string]bool
 	// blockDownload 让下载阻塞到 ctx 被取消，用于测试取消。
 	blockDownload bool
 	downloading   chan struct{}
@@ -91,6 +94,15 @@ func (f *fakeFlashDeps) Upload(_ context.Context, _ int64, localPath, fileName, 
 	return nil
 }
 
+// RemoteFlash 记录按指纹秒传的请求；hits 决定是否命中。
+func (f *fakeFlashDeps) RemoteFlash(_ context.Context, _ int64, req driver.RemoteFlashRequest) (*driver.RemoteFlashResult, error) {
+	f.remote = append(f.remote, req)
+	if f.remoteMiss[req.FileName] {
+		return nil, fmt.Errorf("%w：%s", driver.ErrFlashMiss, req.FileName)
+	}
+	return &driver.RemoteFlashResult{FileID: "remote-" + req.FileName, ParentID: req.ParentID, FileName: req.FileName, Size: req.Size}, nil
+}
+
 func newFlashTestService(t *testing.T) (*Service, *fakeFlashDeps) {
 	svc, deps, _ := newFlashTestServiceWithFiles(t)
 	return svc, deps
@@ -98,7 +110,7 @@ func newFlashTestService(t *testing.T) (*Service, *fakeFlashDeps) {
 
 func newFlashTestServiceWithFiles(t *testing.T) (*Service, *fakeFlashDeps, *fakeFileOps) {
 	t.Helper()
-	deps := &fakeFlashDeps{dir: t.TempDir(), miss: map[string]bool{}}
+	deps := &fakeFlashDeps{dir: t.TempDir(), miss: map[string]bool{}, remoteMiss: map[string]bool{}}
 	files := newFakeFileOps()
 	svc := New(Options{
 		Files: files,

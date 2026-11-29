@@ -63,6 +63,10 @@ import BueiGuangyaShareConfirm, {
   type RenamePreviewRow,
 } from "@/components/buei/BueiGuangyaShareConfirm.vue";
 import BueiIngestTargetFiles from "@/components/buei/BueiIngestTargetFiles.vue";
+// #region buei:xunlei-share-flash
+import { bueiXunleiApi, type XunleiParseResult, type XunleiShareFile } from "@/api/bueiXunlei";
+
+// #endregion buei:xunlei-share-flash
 
 // buei 定制：后台「辅助工具 / 影视入库」统一工作区，同时管理光鸭与夸克。
 
@@ -297,10 +301,13 @@ const unifiedFavorites = computed<UnifiedFavorite[]>(() => {
   const list: UnifiedFavorite[] = [
     ...savedLinks.value.map((link) => ({
       key: `g:${link.id}`,
-      provider: "guangya" as const,
+      // 迅雷分享与光鸭分享存在同一张表里，靠 share_id 前缀区分。
+      provider: link.share_id?.startsWith("xunlei:") ? ("xunlei" as const) : ("guangya" as const),
       id: link.id,
       title: link.title || link.share_id || "未命名分享",
-      subtitle: `${link.owner || "光鸭"} · ${formatTimeShort(link.last_used_at) || "刚刚"}`,
+      subtitle: link.share_id?.startsWith("xunlei:")
+        ? `迅雷 · ${formatTimeShort(link.last_used_at) || "刚刚"}`
+        : `${link.owner || "光鸭"} · ${formatTimeShort(link.last_used_at) || "刚刚"}`,
       link: link.url || link.share_id,
       createdAt: link.created_at || link.updated_at,
       accountName: "",
@@ -364,10 +371,15 @@ const showFavoriteProviderSelect = computed(
   () =>
     !favoriteEditing.value &&
     !favoriteIsMagnet.value &&
+    // 迅雷分享已确定目标云盘（光鸭），不再显示云盘下拉。
+    !favoriteIsXunlei.value &&
     favoriteDetectedProvider.value !== "guangya",
 );
 const favoriteProvider = computed<Provider>(() => {
   if (favoriteEditing.value) return favoriteEditing.value.provider;
+  // #region buei:xunlei-share-flash
+  if (favoriteIsXunlei.value) return "xunlei";
+  // #endregion buei:xunlei-share-flash
   if (favoriteIsMagnet.value) return "guangya";
   return favoriteDetectedProvider.value === "guangya" ? "guangya" : favoriteProviderManual.value;
 });
@@ -485,6 +497,64 @@ const targetFilesRefreshKey = ref(0);
 // 弹窗里每个文件一行下载进度（key 为夸克文件 id），以及取消状态。
 const transferFiles = ref<Record<string, QuarkIngestProgressFile>>({});
 const ingestCanceling = ref(false);
+// #region buei:xunlei-share-flash
+// 迅雷验证码凭证：{ captcha_token, device_id, saved_at }，存 localStorage 复用。
+const XUNLEI_CREDENTIAL_KEY = "buei_xunlei_credential";
+const XUNLEI_CREDENTIAL_TTL = 20 * 60 * 1000;
+const xunleiCredential = ref<{ captcha_token: string; device_id: string; saved_at: number } | null>(null);
+const xunleiCredentialInput = ref("");
+const xunleiCredentialError = ref("");
+
+function loadXunleiCredential() {
+  try {
+    const raw = window.localStorage.getItem(XUNLEI_CREDENTIAL_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { captcha_token?: string; device_id?: string; saved_at?: number };
+    if (!parsed?.captcha_token || !parsed?.saved_at) return null;
+    if (Date.now() - parsed.saved_at > XUNLEI_CREDENTIAL_TTL) return null;
+    return { captcha_token: parsed.captcha_token, device_id: parsed.device_id || "", saved_at: parsed.saved_at };
+  } catch {
+    return null;
+  }
+}
+
+function saveXunleiCredential(token: string, deviceId: string) {
+  const value = { captcha_token: token, device_id: deviceId, saved_at: Date.now() };
+  xunleiCredential.value = value;
+  try {
+    window.localStorage.setItem(XUNLEI_CREDENTIAL_KEY, JSON.stringify(value));
+  } catch {
+    // 存储失败不影响本次使用。
+  }
+}
+
+// 支持粘贴 JSON（{"captcha_token":"…","device_id":"…"}）或直接粘贴令牌。
+function parseXunleiCredentialInput(text: string): { captcha_token: string; device_id: string } | null {
+  const raw = text.trim();
+  if (!raw) return null;
+  if (raw.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(raw) as { captcha_token?: string; captchaToken?: string; device_id?: string; deviceId?: string };
+      const token = String(parsed.captcha_token || parsed.captchaToken || "").trim();
+      if (!token) return null;
+      return { captcha_token: token, device_id: String(parsed.device_id || parsed.deviceId || "").trim() };
+    } catch {
+      return null;
+    }
+  }
+  return { captcha_token: raw, device_id: "" };
+}
+
+// 迅雷分享解析结果（扁平文件列表，带 gcid / size，入库时直接秒传）。
+const xunleiFiles = ref<XunleiShareFile[]>([]);
+// 用户手动改过标题后，异步回来的预设不再覆盖它。
+const xunleiTitleTouched = ref(false);
+const favoriteIsXunlei = computed(
+  () => favoriteDetectedProvider.value === "xunlei" || favoriteEditing.value?.provider === "xunlei",
+);
+// 凭证失效时打开弹窗补粘：记住原收藏，解析时复用而不是新建。
+const xunleiPendingFavorite = ref<GuangyaShareSavedLink | null>(null);
+// #endregion buei:xunlei-share-flash
 // 有文件未命中秒传（含部分成功），可改用「普传后入库」。
 const flashMissed = ref(false);
 // #endregion buei:quark ingest flash to guangya
@@ -1068,6 +1138,10 @@ const pickerAccounts = computed(() => {
     const accountId = activeQuarkFavorite.value?.account_id;
     return quarkAccounts.value.filter((account) => account.id === accountId);
   }
+  // #region buei:xunlei-share-flash
+  // 迅雷分享入库到光鸭：保存位置只能选光鸭账号。
+  if (provider.value === "xunlei") return guangyaAccounts.value;
+  // #endregion buei:xunlei-share-flash
   // #region buei:guangya magnet ingest
   // 磁力收藏固定离线账号：保存位置只能选该账号下的目录。
   if (currentMagnetAccountID.value > 0) {
@@ -1640,31 +1714,21 @@ function applyEmbyPreset(preset: {
 }
 // #endregion buei:ingest emby library default
 
+// 失焦时统一处理：全角括号转半角、去首尾空格，再按文件名校验规则清洗。
 function normalizeFolderTitle() {
   const previousSearchTitle = tmdbSearchTitle.value;
-  folderTitle.value = sanitizeFolderName(toHalfWidthBrackets(folderTitle.value));
+  folderTitle.value = sanitizeFolderName(toHalfWidthBrackets(folderTitle.value).replace(/^\s+|\s+$/g, ""));
   if (tmdbSearchTitle.value !== previousSearchTitle) resetTmdbMatch();
 }
 
 function onFolderTitleInput(event: Event) {
   const input = event.target as HTMLInputElement;
-  const inputEvent = event as InputEvent;
-  // 中文输入法组合期间不要改写输入框，等 compositionend 后的 input 再统一清洗。
-  if (inputEvent.isComposing) return;
-  const raw = input.value;
-  const next = toHalfWidthBrackets(raw)
-    .replace(/^\s+/, "")
-    .replace(/\s+$/, "");
+  // 输入过程中只同步值（含输入法组合期），不改写输入框：
+  // 全角括号转半角、去首尾空格统一放到失焦时处理。
+  xunleiTitleTouched.value = true;
   const previousSearchTitle = tmdbSearchTitle.value;
-  folderTitle.value = next;
+  folderTitle.value = input.value;
   if (tmdbSearchTitle.value !== previousSearchTitle) resetTmdbMatch();
-  if (raw !== next) {
-    const cursor = input.selectionStart ?? raw.length;
-    const leadingRemoved = raw.length - raw.replace(/^\s+/, "").length;
-    const nextCursor = Math.max(0, Math.min(next.length, cursor - leadingRemoved));
-    input.value = next;
-    input.setSelectionRange(nextCursor, nextCursor);
-  }
 }
 
 function normalizeSeasonInput() {
@@ -1720,7 +1784,7 @@ const canTransfer = computed(() => {
 
 const canDiscard = computed(
   () =>
-    provider.value === "guangya" &&
+    (provider.value === "guangya" || provider.value === "xunlei") &&
     !!result.value &&
     !result.value.need_password &&
     selectedFileCount.value > 0 &&
@@ -1896,11 +1960,14 @@ async function loadAllFavorites() {
 async function selectFavorite(favorite: UnifiedFavorite) {
   if (interactionBusy.value) return;
   activeFavoriteKey.value = favorite.key;
-  if (favorite.provider === "guangya") {
+  // #region buei:xunlei-share-flash
+  // 迅雷收藏与光鸭收藏同一张表，按 provider 走同一个入口（内部再按 share_id 前缀分流）。
+  if (favorite.provider === "guangya" || favorite.provider === "xunlei") {
     const link = savedLinks.value.find((item) => item.id === favorite.id);
     if (link) await selectGuangyaFavorite(link);
     return;
   }
+  // #endregion buei:xunlei-share-flash
   const quarkFavorite = quarkFavorites.value.find((item) => item.id === favorite.id);
   if (quarkFavorite) await selectQuarkFavorite(quarkFavorite);
 }
@@ -1917,7 +1984,223 @@ function resetQuarkSource() {
   // #endregion buei:quark ingest flash to guangya
 }
 
+// #region buei:xunlei-share-flash
+// 解析迅雷收藏：优先用缓存凭证，没有或过期时提示粘贴。
+// 凭证失效：提示 + 打开该收藏的编辑弹窗补粘凭证（不会新建收藏）。
+function promptXunleiCredential(link: GuangyaShareSavedLink, message: string) {
+  toast.error(message);
+  xunleiCredentialError.value = message;
+  xunleiPendingFavorite.value = link;
+  favoriteEditing.value = {
+    key: `g:${link.id}`,
+    provider: "xunlei",
+    id: link.id,
+    title: link.title || "",
+    subtitle: "",
+    link: (link.url || "").trim(),
+    createdAt: link.created_at || "",
+    accountName: "",
+  };
+  favoriteLink.value = (link.url || "").trim();
+  favoritePassword.value = link.password || "";
+  xunleiCredentialInput.value = "";
+  favoriteError.value = "";
+  favoriteDialogOpen.value = true;
+}
+
+async function parseXunleiFavorite(link: GuangyaShareSavedLink, credential?: { captcha_token: string; device_id: string }) {
+  const cred = credential ?? loadXunleiCredential();
+  if (!cred) {
+    promptXunleiCredential(link, "迅雷凭证已过期，请重新粘贴");
+    return;
+  }
+  parsing.value = true;
+  parseError.value = "";
+  xunleiCredentialError.value = "";
+  try {
+    const res = await bueiXunleiApi.parse({
+      url: link.url || link.share_id.replace(/^xunlei:/, ""),
+      pass_code: link.password || "",
+      captcha_token: cred.captcha_token,
+      device_id: cred.device_id,
+      saved_link_id: link.id,
+    });
+    saveXunleiCredential(cred.captcha_token, cred.device_id);
+    applyParsedXunlei(res, link);
+  } catch (error) {
+    const message = getApiErrorMessage(error, "解析迅雷分享失败");
+    parseError.value = message;
+    if (message.includes("验证码")) {
+      // 令牌失效：清掉缓存并让用户重新粘贴。
+      try {
+        window.localStorage.removeItem(XUNLEI_CREDENTIAL_KEY);
+      } catch {
+        // 忽略。
+      }
+      xunleiCredential.value = null;
+      promptXunleiCredential(link, message);
+    }
+  } finally {
+    parsing.value = false;
+  }
+}
+
+// 把迅雷解析结果套用成与光鸭分享一致的浏览结构（扁平文件列表）。
+function applyParsedXunlei(res: XunleiParseResult, link?: GuangyaShareSavedLink) {
+  provider.value = "xunlei";
+  activeQuarkFavorite.value = null;
+  quarkSourceItems.value = [];
+  quarkSourceError.value = "";
+  xunleiFiles.value = res.files || [];
+  if (res.saved_link_id) activeFavoriteKey.value = `g:${res.saved_link_id}`;
+  const items: GuangyaShareItem[] = xunleiFiles.value.map((file, index) => ({
+    id: file.path,
+    parent_id: "",
+    name: file.name,
+    is_dir: false,
+    size: file.size,
+    file_type: 2,
+    kind: "video" as GuangyaShareKind,
+    path: file.path,
+    depth: index,
+  }));
+  result.value = {
+    saved_link_id: res.saved_link_id || link?.id || 0,
+    share_id: res.share_id || link?.share_id || "",
+    title: link?.title || "",
+    owner: "迅雷",
+    need_code: false,
+    need_password: false,
+    items,
+    last_destination: null,
+    last_base: null,
+    transferred_files: (res.transferred_files || []).map((file) => ({
+      file_id: file.file_id,
+      original_name: file.original_name,
+      new_name: file.new_name,
+      account_id: 0,
+      target_parent_id: "",
+      status: file.status,
+      updated_at: "",
+    })),
+    last_browse_path: [],
+    rename_replace: null,
+  };
+  parsedURL.value = link?.url || "";
+  password.value = link?.password || "";
+  folderGeneration += 1;
+  folderCache.value = { "": items };
+  loadingFolders.value = {};
+  folderErrors.value = {};
+  pathStack.value = [{ id: "", name: "全部文件", path: "" }];
+  selectedIds.value = new Set();
+  selectedMap.value = new Map();
+  anchorIndex.value = -1;
+  resetRenameRules();
+  keyword.value = "";
+  page.value = 1;
+  sortKey.value = "name";
+  sortDir.value = "asc";
+  resetTmdbMatch();
+  // 新解析：先按收藏标题重置，再等预设异步覆盖（用户改过则不再覆盖）。
+  xunleiTitleTouched.value = false;
+  folderTitle.value = link?.title || "";
+  void applyXunleiPreset(res.saved_link_id || link?.id || 0);
+}
+
+// #region buei:xunlei-share-flash
+// 载入该迅雷收藏上次使用的保存位置 / 重命名 / 联动动作。
+async function applyXunleiPreset(favoriteId: number) {
+  if (!favoriteId) return;
+  try {
+    const { preset } = await bueiXunleiApi.preset(favoriteId);
+    if (!preset) return;
+    const value = preset as Record<string, unknown>;
+    restoringEmby = true;
+    if (Number(value.account_id) > 0) {
+      destination.value = {
+        accountId: Number(value.account_id),
+        accountName:
+          guangyaAccounts.value.find((account) => account.id === Number(value.account_id))?.name || "",
+        parentId: String(value.parent_id || ""),
+        path: String(value.base_path || "/"),
+        dirs: Array.isArray(value.base_dirs) ? [...(value.base_dirs as string[])] : [],
+      };
+    }
+    if (value.title && !xunleiTitleTouched.value) folderTitle.value = String(value.title);
+    if (value.season != null) season.value = Number(value.season) || 1;
+    if (value.is_series != null) isSeries.value = !!value.is_series;
+    if (value.auto_strm != null) autoStrm.value = !!value.auto_strm;
+    if (value.auto_scrape != null) autoScrape.value = !!value.auto_scrape;
+    if (Number(value.auto_scrape_task_id) > 0) scrapeTaskId.value = Number(value.auto_scrape_task_id);
+    if (value.refresh_emby != null) embyRefresh.value = !!value.refresh_emby;
+    if (value.emby_config_id) embyConfigId.value = String(value.emby_config_id);
+    if (value.emby_mode) embyMode.value = String(value.emby_mode) === "global" ? "global" : "library";
+    if (value.emby_library_id) embyLibraryId.value = String(value.emby_library_id);
+    const rename = value.rename_replace as { enabled?: boolean; rules?: { find: string; replace_with: string }[] } | null;
+    if (rename?.rules?.length) {
+      renameReplaceRules.value = rename.rules.map((rule) => ({ find: rule.find, replaceWith: rule.replace_with }));
+    }
+    renameReplaceOn.value = !!rename?.enabled;
+    if (embyMode.value === "library" && embyConfigId.value) void loadEmbyLibraries();
+    void nextTick(() => {
+      restoringEmby = false;
+    });
+  } catch {
+    // 预设读取失败不影响解析。
+  }
+}
+
+// 点入库时先把当前选项落库，入库失败也能保留。
+async function saveXunleiPreset(favoriteId: number) {
+  if (!favoriteId) return;
+  const title = sanitizedFolderTitle.value;
+  await bueiXunleiApi.savePreset({
+    favorite_id: favoriteId,
+    account_id: destination.value.accountId,
+    parent_id: destination.value.parentId,
+    base_path: destination.value.path,
+    base_dirs: destination.value.dirs,
+    title,
+    season: seasonNumber.value,
+    is_series: isSeries.value,
+    auto_strm: autoStrm.value,
+    auto_scrape: autoScrape.value,
+    auto_scrape_task_id: scrapeTaskId.value || 0,
+    refresh_emby: embyRefresh.value,
+    emby_config_id: embyConfigId.value,
+    emby_mode: embyMode.value,
+    emby_library_id: embyLibraryId.value,
+    rename_replace: {
+      enabled: renameReplaceOn.value,
+      find: renameReplaceRules.value[0]?.find ?? "",
+      replace_with: renameReplaceRules.value[0]?.replaceWith ?? "",
+      rules: renameReplaceRules.value
+        .filter((rule) => !!rule.find)
+        .map((rule) => ({ find: rule.find, replace_with: rule.replaceWith })),
+    },
+  });
+  // 后端会把收藏标题同步为目标文件夹名，这里同步本地列表，避免要刷新才看到。
+  const link = savedLinks.value.find((item) => item.id === favoriteId);
+  if (link && title && link.title !== title) {
+    link.title = title;
+    savedLinks.value = [...savedLinks.value];
+  }
+}
+// #endregion buei:xunlei-share-flash
+
 async function selectGuangyaFavorite(link: GuangyaShareSavedLink) {
+  // #region buei:xunlei-share-flash
+  if (link.share_id?.startsWith("xunlei:")) {
+    resetQuarkSource();
+    provider.value = "xunlei";
+    activeFavoriteKey.value = `g:${link.id}`;
+    url.value = (link.url || "").trim();
+    password.value = link.password || "";
+    await parseXunleiFavorite(link);
+    return;
+  }
+  // #endregion buei:xunlei-share-flash
   resetQuarkSource();
   provider.value = "guangya";
   activeFavoriteKey.value = `g:${link.id}`;
@@ -2195,6 +2478,10 @@ function closeFavoriteDialog() {
   // #region buei:guangya magnet ingest
   stopMagnetWaitHint();
   // #endregion buei:guangya magnet ingest
+  // #region buei:xunlei-share-flash
+  xunleiPendingFavorite.value = null;
+  xunleiCredentialInput.value = "";
+  // #endregion buei:xunlei-share-flash
   favoriteDialogOpen.value = false;
   favoriteFolderPickerOpen.value = false;
 }
@@ -2410,6 +2697,50 @@ async function submitFavorite() {
       }
       favoriteDialogOpen.value = false;
       toast.success(editingFavorite ? "光鸭收藏已更新" : "已添加光鸭收藏");
+      return;
+    }
+
+    // #region buei:xunlei-share-flash
+    if (targetProvider === "xunlei") {
+      const cred = parseXunleiCredentialInput(xunleiCredentialInput.value) ?? loadXunleiCredential();
+      if (!cred) {
+        // 凭证非必填：没有凭证时只保存收藏，等解析时再补。
+        await bueiXunleiApi.save({ url: link });
+        await loadSavedLinks();
+        favoriteDialogOpen.value = false;
+        toast.success("已收藏迅雷分享，打开时再填凭证");
+        return;
+      }
+      const pendingFavorite = xunleiPendingFavorite.value;
+      const res = await bueiXunleiApi.parse({
+        url: link,
+        captcha_token: cred.captcha_token,
+        device_id: cred.device_id,
+        saved_link_id: pendingFavorite?.id || favoriteEditing.value?.id || 0,
+      });
+      xunleiPendingFavorite.value = null;
+      saveXunleiCredential(cred.captcha_token, cred.device_id);
+      xunleiCredentialInput.value = "";
+      const pwdMatch = /[?&#]pwd=([A-Za-z0-9]+)/i.exec(link);
+      const syntheticLink: GuangyaShareSavedLink = {
+        id: res.saved_link_id || 0,
+        share_id: `xunlei:${res.share_id || ""}`,
+        url: link,
+        password: pwdMatch ? pwdMatch[1] : "",
+        title: "",
+        owner: "",
+        created_at: "",
+        updated_at: "",
+        last_used_at: "",
+      };
+      await loadSavedLinks();
+      const saved = savedLinks.value.find((item) => item.id === res.saved_link_id);
+      applyParsedXunlei(res, saved ?? syntheticLink);
+      activeFavoriteKey.value = res.saved_link_id ? `g:${res.saved_link_id}` : null;
+      favoriteDialogOpen.value = false;
+      favoriteEditing.value = null;
+      void loadSavedLinks();
+      toast.success("迅雷分享收藏已更新");
       return;
     }
 
@@ -2674,6 +3005,15 @@ function onCheckCellClick(item: GuangyaShareItem, event: MouseEvent) {
 }
 
 async function refreshCurrentFolder() {
+  // #region buei:xunlei-share-flash
+  // 迅雷分享是扁平列表：刷新 = 用缓存凭证重新解析一次分享。
+  if (provider.value === "xunlei") {
+    anchorIndex.value = -1;
+    const link = savedLinks.value.find((item) => item.id === Number(activeFavoriteKey.value?.slice(2)));
+    if (link) await parseXunleiFavorite(link);
+    return;
+  }
+  // #endregion buei:xunlei-share-flash
   if (provider.value === "quark") {
     anchorIndex.value = -1;
     await refreshQuarkFavoriteFiles();
@@ -2836,10 +3176,26 @@ async function discardSelected() {
       toast.error("收藏记录不存在，请重新打开收藏");
       return;
     }
-    const res = await bueiGuangyaShareApi.discard(
-      result.value.saved_link_id,
-      files.map((file) => ({ file_id: file.id, original_name: file.name })),
-    );
+    // #region buei:xunlei-share-flash
+    // 迅雷收藏走自己的丢弃接口（同样写光鸭收藏的转存历史表）。
+    if (provider.value === "xunlei") {
+      await bueiXunleiApi.discard({
+        saved_link_id: result.value.saved_link_id,
+        files: files.map((file) => ({
+          path: file.id,
+          original_name: file.name,
+          new_name: file.name,
+        })),
+      });
+    } else {
+      // #endregion buei:xunlei-share-flash
+      await bueiGuangyaShareApi.discard(
+        result.value.saved_link_id,
+        files.map((file) => ({ file_id: file.id, original_name: file.name })),
+      );
+      // #region buei:xunlei-share-flash
+    }
+    // #endregion buei:xunlei-share-flash
     if (result.value) {
       const now = new Date().toISOString();
       const merged = new Map((result.value.transferred_files ?? []).map((file) => [file.file_id, file]));
@@ -2864,7 +3220,7 @@ async function discardSelected() {
     }
     selectedIds.value = nextIds;
     selectedMap.value = nextMap;
-    toast.success(`已丢弃 ${res.discarded} 个文件`);
+    toast.success(`已丢弃 ${files.length} 个文件`);
   } catch (error) {
     toast.error(getApiErrorMessage(error, "标记丢弃失败"));
   } finally {
@@ -2915,7 +3271,10 @@ function submitTransfer() {
     rules: renameRules,
   };
   pendingTransfer.value = {
-    provider: "guangya",
+    // #region buei:xunlei-share-flash
+    // 迅雷分享走自己的入库接口，其余仍走光鸭分享/夸克入库。
+    provider: provider.value === "xunlei" ? "xunlei" : "guangya",
+    // #endregion buei:xunlei-share-flash
     target: `${base.accountName || "未选择账号"} · ${targetPath.value}`,
     count: selectedItems.value.length,
     renames: changedRows,
@@ -3228,10 +3587,12 @@ async function pollTransferProgress(id: string, source: Provider) {
     const progress =
       source === "quark"
         ? await bueiQuarkIngestApi.progress(id)
-        : await bueiGuangyaShareApi.progress(id);
+        : source === "xunlei"
+          ? await bueiXunleiApi.progress(id)
+          : await bueiGuangyaShareApi.progress(id);
     if (progressIdRef !== id) return;
     if (progress.found && progress.phase) {
-      transferPhase.value = progress.phase;
+      transferPhase.value = progress.phase as TransferPhase;
       // 只有刷库阶段的错误才落到 Emby 步骤；未命中秒传的长文案留在下载行里。
       if (progress.error && progress.phase === "emby") {
         transferResult.value.embyError = progress.error;
@@ -3256,6 +3617,12 @@ async function confirmTransfer() {
     await confirmQuarkTransfer(pending);
     return;
   }
+  // #region buei:xunlei-share-flash
+  if (pending.provider === "xunlei") {
+    await confirmXunleiTransfer(pending);
+    return;
+  }
+  // #endregion buei:xunlei-share-flash
   if (!result.value) return;
   transferring.value = true;
   transferPhase.value = "transfer";
@@ -3398,6 +3765,105 @@ async function refreshQuarkAfterIngest() {
     await refreshQuarkFavoriteFiles();
   }
 }
+
+// #region buei:xunlei-share-flash
+// 迅雷分享入库：用解析阶段拿到的 gcid/size 直接秒传到光鸭，再走重命名后的联动动作。
+async function confirmXunleiTransfer(pending: PendingTransfer) {
+  transferring.value = true;
+  transferPhase.value = "transfer";
+  const progressId = newProgressId();
+  progressIdRef = progressId;
+  void pollTransferProgress(progressId, "xunlei");
+  try {
+    // 先保存选项，入库失败也不会丢。
+    await saveXunleiPreset(Number(activeFavoriteKey.value?.slice(2) || 0)).catch(() => undefined);
+    const res = await bueiXunleiApi.transfer({
+      account_id: pending.base.accountId,
+      parent_id: pending.base.parentId,
+      base_path: pending.base.path || "/",
+      base_dirs: pending.base.dirs,
+      target_path: pending.segments,
+      title: pending.title,
+      season: pending.season,
+      is_series: pending.series,
+      auto_strm: pending.autoStrm,
+      auto_scrape: pending.autoScrape,
+      auto_scrape_task_id: pending.scrapeTaskId,
+      refresh_emby: pending.refreshEmby,
+      emby_config_id: pending.embyConfigId,
+      emby_mode: pending.embyMode,
+      emby_library_id: pending.embyLibraryId,
+      progress_id: progressId,
+      saved_link_id: Number(activeFavoriteKey.value?.slice(2) || 0),
+      entries: xunleiFiles.value.map((file) => ({
+        path: file.path,
+        name: file.name,
+        size: file.size,
+        gcid: file.gcid,
+        md5: file.md5 || "",
+      })),
+      files: pending.files.map((file) => ({ path: file.fileId, new_name: file.newName })),
+    });
+    transferResult.value = {
+      renamed: res.renamed || 0,
+      renameSkipped: 0,
+      missed: res.missed || 0,
+      uploaded: 0,
+      strmGenerated: res.strm_generated || 0,
+      strmMatched: !!res.strm_matched,
+      strmError: res.strm_error || "",
+      scrapeStarted: !!res.scrape_started,
+      scrapeError: res.scrape_error || "",
+      embyRefreshed: !!res.emby_refreshed,
+      embyScheduled: !!res.emby_scheduled,
+      embyError: res.emby_error || "",
+    };
+    if (res.scrape_started && pending.scrapeTaskId) {
+      scrapeProgress.value = null;
+      watchScrapeProgress(Number(pending.scrapeTaskId));
+    }
+    flashMissed.value = (res.missed || 0) > 0;
+    // 回填「已入库」标记，无需重新解析分享。
+    const flashed = (res as { flashed_files?: { path: string; original_name: string; new_name: string }[] }).flashed_files || [];
+    if (result.value && flashed.length) {
+      const now = new Date().toISOString();
+      const merged = new Map((result.value.transferred_files ?? []).map((file) => [file.file_id, file]));
+      for (const file of flashed) {
+        merged.set(file.path, {
+          file_id: file.path,
+          original_name: file.original_name,
+          new_name: file.new_name,
+          account_id: 0,
+          target_parent_id: "",
+          status: "transferred",
+          updated_at: now,
+        });
+      }
+      result.value = { ...result.value, transferred_files: [...merged.values()] };
+    }
+    clearSelection();
+    transferDone.value = true;
+    targetFilesRefreshKey.value += 1;
+    const asyncPending = !!(res.scrape_started || res.emby_scheduled);
+    if (!asyncPending) {
+      stopProgressPolling();
+      progressIdRef = "";
+      transferPhase.value = "";
+    }
+  } catch (error) {
+    const message = getApiErrorMessage(error, "入库失败");
+    // 迅雷没有普传兜底，未命中也要明确提示。
+    toast.error(message);
+    flashMissed.value = false;
+    stopProgressPolling();
+    progressIdRef = "";
+    transferPhase.value = "failed";
+    parseError.value = message;
+  } finally {
+    transferring.value = false;
+  }
+}
+// #endregion buei:xunlei-share-flash
 
 async function confirmQuarkTransfer(pending: PendingTransfer) {
   if (!pending.quarkFavoriteId || !pending.quarkAccountId || !pending.quarkSourceParentId) return;
@@ -3622,6 +4088,7 @@ onBeforeUnmount(() => {
                 >
                   <SvgIcon name="rotate" :size="13" />
                 </button>
+
               </div>
               <div class="gys__saved-body">
                 <div v-if="favoritesLoading" class="gys__saved-state">
@@ -4097,6 +4564,7 @@ onBeforeUnmount(() => {
                   :placeholder="provider === 'quark' ? '默认取收藏文件夹名' : '默认为分享标题，可修改'"
                   :disabled="transferring"
                   @input="onFolderTitleInput"
+                  @compositionend="onFolderTitleInput"
                   @blur="normalizeFolderTitle"
                 />
               </label>
@@ -4551,7 +5019,7 @@ onBeforeUnmount(() => {
     :download-rows="transferDownloadRows"
     :can-cancel="canCancelTransfer"
     :canceling="ingestCanceling"
-    :flash-missed="flashMissed"
+    :flash-missed="flashMissed && pendingTransfer?.provider === 'quark'"
     @cancel-task="cancelQuarkIngest"
     @upload-normal="retryWithNormalUpload"
     @confirm="confirmTransfer"
@@ -4588,6 +5056,26 @@ onBeforeUnmount(() => {
         />
         <small>不校验域名，可填写任意链接。</small>
       </label>
+
+      <!-- #region buei:xunlei-share-flash -->
+      <div v-if="favoriteIsXunlei" class="gys__editor-provider">
+        <span class="gys__provider">迅雷</span>
+        <span>解析迅雷分享并秒传到光鸭，无需登录迅雷</span>
+      </div>
+
+      <label v-if="favoriteIsXunlei" class="gys__editor-field">
+        <span>凭证</span>
+        <textarea
+          v-model="xunleiCredentialInput"
+          class="gys__credential"
+          rows="3"
+          :disabled="favoriteSaving"
+          placeholder='{"captcha_token":"ck0.…","device_id":"8aea50ca…"}'
+        />
+        <small v-if="xunleiCredential">已缓存可用，留空则复用缓存</small>
+        <small v-else>可留空先收藏，解析时再填：F12 复制迅雷请求的 x-captcha-token 与 x-device-id</small>
+      </label>
+      <!-- #endregion buei:xunlei-share-flash -->
 
       <!-- #region buei:guangya magnet ingest -->
       <div v-if="favoriteIsMagnet" class="gys__editor-provider">
@@ -6901,6 +7389,22 @@ onBeforeUnmount(() => {
 }
 
 /* #endregion buei:ingest-update */
+
+/* #region buei:xunlei-share-flash */
+.gys__credential {
+  width: 100%;
+  min-height: 60px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  resize: vertical;
+}
+
+/* #endregion buei:xunlei-share-flash */
 
 .gys__editor-provider {
   display: flex;

@@ -1,4 +1,4 @@
-export type ShareLinkProvider = "guangya" | "quark";
+export type ShareLinkProvider = "guangya" | "quark" | "xunlei";
 
 // buei 定制：识别磁力链接（magnet:?xt=urn:btih:...）。磁力收藏走光鸭离线下载解析。
 export function isMagnetLink(input: string): boolean {
@@ -8,6 +8,8 @@ export function isMagnetLink(input: string): boolean {
 // 各云盘分享链接的域名（含子域）。
 const GUANGYA_DOMAINS = ["guangyapan.com"];
 const QUARK_DOMAINS = ["quark.cn"];
+// 迅雷云盘分享：pan.xunlei.com/s/xxx?pwd=xxxx
+const XUNLEI_DOMAINS = ["xunlei.com"];
 
 const URL_IN_TEXT = /https?:\/\/[^\s<>"'，。；、）)】]+/i;
 
@@ -46,5 +48,6 @@ export function detectShareLinkProvider(input: string): ShareLinkProvider | null
   if (!url) return null;
   if (hostMatchesDomain(url.hostname, GUANGYA_DOMAINS)) return "guangya";
   if (hostMatchesDomain(url.hostname, QUARK_DOMAINS)) return "quark";
+  if (hostMatchesDomain(url.hostname, XUNLEI_DOMAINS) && /\/s\//i.test(url.pathname)) return "xunlei";
   return null;
 }
