@@ -77,4 +77,28 @@ func (d *bueiQuarkFlashDeps) Upload(ctx context.Context, accountID int64, localP
 	})
 }
 
+// RemoteFlash 凭 gcid/cid 秒传（迅雷分享 / 秒传 JSON 入库，文件不在本机）。
+func (d *bueiQuarkFlashDeps) RemoteFlash(ctx context.Context, accountID int64, req driver.RemoteFlashRequest) (*driver.RemoteFlashResult, error) {
+	if d.exec == nil {
+		return nil, domain.Errorf(domain.CodeInternal, "驱动执行器未就绪")
+	}
+	var out *driver.RemoteFlashResult
+	err := d.exec.Run(ctx, accountID, func(drv driver.Driver) error {
+		uploader, ok := drv.(driver.RemoteFlashUploader)
+		if !ok {
+			return domain.Errorf(domain.CodeNotImplement, "目标账号驱动不支持按指纹秒传")
+		}
+		res, rerr := uploader.FlashUploadByHashes(ctx, req)
+		if rerr != nil {
+			return rerr
+		}
+		out = res
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // #endregion buei:quark ingest flash to guangya

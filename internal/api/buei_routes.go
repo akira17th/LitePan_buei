@@ -77,5 +77,17 @@ func (h *Handler) registerBueiRoutes(r chi.Router) {
 		// buei:quark ingest flash to guangya
 		r.Get("/staged", h.bueiQuarkIngestStaged)
 		r.Post("/cancel", h.bueiQuarkIngestCancel)
+		// #endregion buei:quark ingest flash to guangya
 	})
+	// #region buei:xunlei-share-flash
+	r.Route("/tools/xunlei-ingest", func(r chi.Router) {
+		r.Post("/parse", h.bueiXunleiParse)
+		r.Post("/saved", h.bueiXunleiSave)
+		r.Post("/discard", h.bueiXunleiDiscard)
+		r.Get("/preset", h.bueiXunleiPresetGet)
+		r.Put("/preset", h.bueiXunleiPresetSave)
+		r.Post("/transfer", h.bueiXunleiTransfer)
+		r.Get("/progress", h.bueiXunleiProgress)
+	})
+	// #endregion buei:xunlei-share-flash
 }

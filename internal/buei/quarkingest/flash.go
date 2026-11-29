@@ -30,6 +30,8 @@ type FlashDeps interface {
 	FlashUpload(ctx context.Context, accountID int64, localPath, fileName, parentID string) error
 	// Upload 是普通上传兜底：秒传未命中后，用已下载的本地文件直接传到光鸭。
 	Upload(ctx context.Context, accountID int64, localPath, fileName, parentID string, onProgress func(done, total int64)) error
+	// RemoteFlash 凭内容指纹秒传（文件不在本机，用于迅雷分享 / 秒传 JSON 入库）。
+	RemoteFlash(ctx context.Context, accountID int64, req driver.RemoteFlashRequest) (*driver.RemoteFlashResult, error)
 }
 
 // SetFlash 注入秒传依赖。
