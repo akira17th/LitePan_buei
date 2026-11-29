@@ -24,6 +24,9 @@ const props = withDefaults(
   { refreshKey: 0, title: "目标文件夹内容", showMissing: false },
 );
 
+// buei: 目标文件夹内容加载完成后抛给父组件（用于自动推断起始集数）。
+const emit = defineEmits<{ (event: "loaded", items: FileItem[]): void }>();
+
 type State = "idle" | "loading" | "ready" | "missing" | "error";
 type SortKey = "name" | "kind" | "size" | "time";
 
@@ -115,6 +118,7 @@ async function load() {
     state.value = "idle";
     items.value = [];
     error.value = "";
+    emit("loaded", []);
     return;
   }
   state.value = "loading";
@@ -131,6 +135,7 @@ async function load() {
       if (!folder) {
         state.value = "missing";
         items.value = [];
+        emit("loaded", []);
         return;
       }
       parentId = folder.id;
@@ -139,11 +144,13 @@ async function load() {
     if (seq !== generation) return;
     items.value = res.items;
     state.value = "ready";
+    emit("loaded", res.items);
   } catch (err) {
     if (seq !== generation) return;
     items.value = [];
     state.value = "error";
     error.value = getApiErrorMessage(err, "读取目标文件夹失败");
+    emit("loaded", []);
   }
 }
 
@@ -491,4 +498,31 @@ onBeforeUnmount(() => {
 .btf__retry:hover {
   text-decoration: underline;
 }
+/* #region buei:ingest mobile name */
+/* 窄屏：表格保持一定宽度，类型 / 大小 / 时间放到横向滚动里，滑一下就能看到。 */
+@media (max-width: 640px) {
+  .btf__table {
+    min-width: 520px;
+  }
+
+  .btf__tablewrap {
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+
+  .btf__col-name {
+    white-space: normal;
+  }
+
+  .btf__name {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    white-space: normal;
+    word-break: break-all;
+  }
+}
+
+/* #endregion buei:ingest mobile name */
 </style>

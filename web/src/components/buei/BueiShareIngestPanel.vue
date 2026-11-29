@@ -407,7 +407,10 @@ const scrapeProgress = ref<StrmScrapeProgress | null>(null);
 // 联动动作 3：Emby 刷库。
 const embyRefresh = ref(true);
 const embyConfigId = ref("");
-const embyMode = ref<"global" | "library">("global");
+// #region buei:ingest emby library default
+// 默认按媒体库扫描（媒体库加载完成后自动选中第一项）。
+const embyMode = ref<"global" | "library">("library");
+// #endregion buei:ingest emby library default
 const embyLibraryId = ref("");
 const embyConfigs = ref<EmbyConfig[]>([]);
 const embyLibraries = ref<EmbyLibrary[]>([]);
@@ -435,6 +438,37 @@ const renameReplaceOn = ref(false);
 type RenameReplaceRule = { find: string; replaceWith: string };
 const renameReplaceRules = ref<RenameReplaceRule[]>([{ find: "", replaceWith: "" }]);
 const renameStartEpisode = ref(1);
+// #region buei:ingest episode autofill
+// 目标文件夹现有内容（由「目标文件夹浏览」组件加载后回传），用于自动推断起始集数。
+const targetFiles = ref<FileItem[]>([]);
+const TARGET_EPISODE_RE = /S\d+E(\d+)/i;
+
+// 目标文件夹里已有文件的最大集数；没有 SxxEnn 时返回 0。
+function maxTargetEpisodeNumber(items: FileItem[]) {
+  let max = 0;
+  for (const item of items) {
+    if (item.is_dir) continue;
+    const match = item.name.match(TARGET_EPISODE_RE);
+    if (!match) continue;
+    const number = Number(match[1]);
+    if (Number.isFinite(number) && number > max) max = number;
+  }
+  return max;
+}
+
+// 勾选「补季数集数」时按目标文件夹已有集数接续；目标文件夹没有可识别集数时保持原值。
+function syncStartEpisodeFromTarget() {
+  if (!renameEpisodeActive.value) return;
+  const max = maxTargetEpisodeNumber(targetFiles.value);
+  if (max <= 0) return;
+  renameStartEpisode.value = max + 1;
+}
+
+function onTargetFilesLoaded(items: FileItem[]) {
+  targetFiles.value = items;
+  syncStartEpisodeFromTarget();
+}
+// #endregion buei:ingest episode autofill
 
 // TMDB 匹配：复用系统「目录整理」里的 TMDB 设置。
 const tmdbResults = ref<MediaOrganizeTmdbSearchHit[]>([]);
@@ -637,8 +671,40 @@ const scrapeTaskValue = computed({
   set: (value: string | number | boolean) => {
     const text = String(value ?? "");
     scrapeTaskId.value = text ? Number(text) : null;
+    // #region buei:ingest emby library auto match
+    // 手动切换刮削任务时，按任务名称自动匹配媒体库。
+    if (scrapeTaskId.value) void matchEmbyLibraryForTask(scrapeTaskId.value);
+    // #endregion buei:ingest emby library auto match
   },
 });
+
+// #region buei:ingest emby library auto match
+// 媒体库名称含「归档」时永不参与匹配；任务名称与媒体库名称互相包含即视为匹配，
+// 多个命中时取名称最长的那个（更具体），避免「电影」抢过「电影动画」。
+const EMBY_LIBRARY_ARCHIVE_KEYWORD = "归档";
+
+async function matchEmbyLibraryForTask(taskId: number) {
+  const task = scrapeTasks.value.find((item) => Number(item.id) === taskId);
+  const name = (task?.name || "").trim();
+  if (!name) return;
+  if (!embyLibraries.value.length) {
+    if (!embyConfigId.value) return;
+    await loadEmbyLibraries();
+  }
+  const candidates = embyLibraries.value.filter((library) => {
+    const libraryName = (library.name || "").trim();
+    return libraryName.length >= 2 && !libraryName.includes(EMBY_LIBRARY_ARCHIVE_KEYWORD);
+  });
+  let best: EmbyLibrary | null = null;
+  for (const library of candidates) {
+    const libraryName = (library.name || "").trim();
+    if (!name.includes(libraryName) && !libraryName.includes(name)) continue;
+    if (!best || libraryName.length > (best.name || "").trim().length) best = library;
+  }
+  if (!best) return;
+  embyLibraryId.value = best.id;
+}
+// #endregion buei:ingest emby library auto match
 
 const scrapeTaskOptions = computed(() =>
   scrapeTasks.value.map((task) => ({
@@ -1271,6 +1337,14 @@ const renameReplaceReady = computed(
 
 const renameEpisodeActive = computed(() => renameEpisodeOn.value && isSeries.value);
 
+// #region buei:ingest episode autofill
+// 勾选「补季数集数」时立即按目标文件夹已有集数填一次起始集数。
+watch(renameEpisodeActive, (active) => {
+  if (active) syncStartEpisodeFromTarget();
+});
+
+// #endregion buei:ingest episode autofill
+
 const renameActive = computed(
   () =>
     (renamePrefixOn.value && !!renamePrefixBase.value) ||
@@ -1410,6 +1484,16 @@ const targetSegments = computed(() => {
   return isSeries.value ? [sanitizedFolderTitle.value, seasonFolderName(seasonNumber.value)] : [sanitizedFolderTitle.value];
 });
 const targetPath = computed(() => joinPath(destination.value.path, targetSegments.value));
+
+// #region buei:ingest episode autofill
+// 目标文件夹（账号 + 完整路径）变动时先清空旧目录的文件，等新目录加载完再回填。
+watch(
+  () => `${destination.value.accountId}:${targetPath.value}`,
+  () => {
+    targetFiles.value = [];
+  },
+);
+// #endregion buei:ingest episode autofill
 const targetPathDisplay = computed(() => {
   const account = destination.value.accountName || "未选择账号";
   return `${account} · ${targetPath.value}`;
@@ -1481,6 +1565,14 @@ function applyDestinationForShare(res: GuangyaShareParseResult) {
     autoStrm.value = draft ? draft.auto_strm !== false : true;
     autoScrape.value = draft ? draft.auto_scrape !== false : true;
     scrapeTaskId.value = draft && draft.auto_scrape_task_id > 0 ? Number(draft.auto_scrape_task_id) : null;
+    // #region buei:ingest emby library default
+    applyEmbyPreset(draft ? {
+      refresh_emby: draft.refresh_emby,
+      emby_config_id: draft.emby_config_id,
+      emby_mode: draft.emby_mode,
+      emby_library_id: draft.emby_library_id,
+    } : null);
+    // #endregion buei:ingest emby library default
     return;
   }
   // #endregion buei:guangya magnet ingest
@@ -1509,18 +1601,36 @@ function applyDestinationForShare(res: GuangyaShareParseResult) {
   // 任务列表可能还没加载完成，加载完成后 loadScrapeTasks 会再兜底选中。
   if (scrapeTasks.value.length) ensureScrapeTask();
   // Emby 刷库预设：开关 / 配置 / 范围 / 媒体库。
+  applyEmbyPreset(draft ? {
+    refresh_emby: draft.refresh_emby,
+    emby_config_id: draft.emby_config_id,
+    emby_mode: draft.emby_mode,
+    emby_library_id: draft.emby_library_id,
+  } : null);
+  resetTmdbMatch();
+}
+
+// #region buei:ingest emby library default
+// Emby 刷库预设统一入口：有保存过的预设就还原，没有（新收藏）就用默认值——
+// 开启刷库 + 指定媒体库扫描 + 媒体库留空后由加载逻辑选中第一项。
+function applyEmbyPreset(preset: {
+  refresh_emby?: boolean;
+  emby_config_id?: string;
+  emby_mode?: string;
+  emby_library_id?: string;
+} | null) {
   restoringEmby = true;
-  embyRefresh.value = draft ? draft.refresh_emby !== false : true;
-  embyConfigId.value = draft?.emby_config_id || "";
-  embyMode.value = draft?.emby_mode === "library" ? "library" : "global";
-  embyLibraryId.value = draft?.emby_library_id || "";
+  embyRefresh.value = preset ? preset.refresh_emby !== false : true;
+  embyConfigId.value = preset?.emby_config_id || "";
+  embyMode.value = preset ? (preset.emby_mode === "library" ? "library" : "global") : "library";
+  embyLibraryId.value = preset?.emby_library_id || "";
   if (embyConfigsLoaded.value) ensureEmbyConfig();
   if (embyMode.value === "library" && embyConfigId.value) void loadEmbyLibraries();
   void nextTick(() => {
     restoringEmby = false;
   });
-  resetTmdbMatch();
 }
+// #endregion buei:ingest emby library default
 
 function normalizeFolderTitle() {
   const previousSearchTitle = tmdbSearchTitle.value;
@@ -1843,13 +1953,14 @@ function applyQuarkPreset(preset: QuarkIngestPreset | null, favorite: QuarkFavor
   autoStrm.value = preset ? preset.auto_strm !== false : true;
   autoScrape.value = preset ? preset.auto_scrape !== false : true;
   scrapeTaskId.value = preset && preset.auto_scrape_task_id > 0 ? Number(preset.auto_scrape_task_id) : null;
-  restoringEmby = true;
-  embyRefresh.value = preset ? preset.refresh_emby !== false : true;
-  embyConfigId.value = preset?.emby_config_id || "";
-  embyMode.value = preset?.emby_mode === "library" ? "library" : "global";
-  embyLibraryId.value = preset?.emby_library_id || "";
-  if (embyConfigsLoaded.value) ensureEmbyConfig();
-  if (embyMode.value === "library" && embyConfigId.value) void loadEmbyLibraries();
+  // #region buei:ingest emby library default
+  applyEmbyPreset(preset ? {
+    refresh_emby: preset.refresh_emby,
+    emby_config_id: preset.emby_config_id,
+    emby_mode: preset.emby_mode,
+    emby_library_id: preset.emby_library_id,
+  } : null);
+  // #endregion buei:ingest emby library default
   resetRenameRules();
   applyRenameReplace(preset?.rename_replace ?? null);
   if (scrapeTasks.value.length) ensureScrapeTask();
@@ -1900,7 +2011,9 @@ async function selectQuarkFavorite(favorite: QuarkFavoriteEntry) {
   autoScrape.value = true;
   scrapeTaskId.value = null;
   embyRefresh.value = true;
-  embyMode.value = "global";
+  // #region buei:ingest emby library default
+  embyMode.value = "library";
+  // #endregion buei:ingest emby library default
   embyLibraryId.value = "";
   embyLibraries.value = [];
 
@@ -2472,7 +2585,9 @@ function resetParse() {
   autoScrape.value = true;
   scrapeTaskId.value = null;
   embyRefresh.value = true;
-  embyMode.value = "global";
+  // #region buei:ingest emby library default
+  embyMode.value = "library";
+  // #endregion buei:ingest emby library default
   embyLibraryId.value = "";
   embyLibraries.value = [];
   sortKey.value = "name";
@@ -3970,6 +4085,7 @@ onBeforeUnmount(() => {
                 :account-id="destination.accountId"
                 :path="targetPath"
                 :refresh-key="targetFilesRefreshKey"
+                @loaded="onTargetFilesLoaded"
               />
               <div v-else class="gys__empty gys__empty--small">
                 <SvgIcon name="folder" :size="34" />
@@ -4117,7 +4233,7 @@ onBeforeUnmount(() => {
                   step="1"
                   :disabled="transferring"
                 />
-                <span class="gys__rule-desc">按表格顺序递增</span>
+                <span class="gys__rule-desc">按表格顺序递增；目标文件夹已有剧集时自动接续</span>
               </div>
 
               <label class="gys__rule">
@@ -6895,9 +7011,39 @@ onBeforeUnmount(() => {
     padding: 8px 10px 10px;
   }
 
-  .gys__table {
-    min-width: 500px;
+  /* 窄屏：表格保持一定宽度，类型 / 大小 / 时间放到横向滚动里，滑一下就能看到。
+     源文件表格另有一条更高优先级的 .gys__pair--source .gys__table，这里必须一并覆盖。 */
+  .gys__table,
+  .gys__pair--source .gys__table {
+    min-width: 560px;
   }
 
+  .gys__tablewrap {
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+
+  /* 目标目录表格的最小宽度由本文件的 .gys__targetcol 规则控制，这里同步覆盖。 */
+  .gys__targetcol :deep(.btf__table) {
+    min-width: 520px;
+  }
+
+  /* 名称允许折行，最多两行，避免长片名被压成一段省略号。 */
+  .gys__name {
+    white-space: normal;
+  }
+
+  .gys__name-stem {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    white-space: normal;
+    word-break: break-all;
+  }
+
+  .gys__name-new .gys__name-stem {
+    -webkit-line-clamp: 1;
+  }
 }
 </style>
