@@ -101,6 +101,8 @@ export interface QuarkIngestPayload {
   /** 秒传到光鸭：先把勾选文件下载到服务器，再仅做秒传到光鸭账号。 */
   flash_to_guangya?: boolean;
   flash_account_id?: number;
+  /** 跳过秒传、直接用已下载文件普通上传（秒传未命中后的「普传后入库」）。 */
+  normal_upload?: boolean;
 }
 
 export interface QuarkIngestFlattenResult {
@@ -114,6 +116,8 @@ export interface QuarkIngestResult {
   renamed: number;
   rename_skipped: number;
   flashed: number;
+  /** 普传（秒传未命中后改普通上传）入库的文件数。 */
+  uploaded: number;
   /** 未命中秒传被跳过的文件数（有文件成功时整体仍按成功返回）。 */
   missed: number;
   miss_message: string;
@@ -148,7 +152,7 @@ export type QuarkIngestPhase =
   | "";
 
 export interface QuarkIngestProgressFile {
-  /** queued | downloading | downloaded | flashed | failed */
+  /** queued | downloading | downloaded | flashed | uploading | uploaded | failed */
   stage: string;
   name: string;
   downloaded: number;

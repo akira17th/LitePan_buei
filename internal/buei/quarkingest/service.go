@@ -168,6 +168,9 @@ type IngestInput struct {
 	// 再仅做秒传写入光鸭账号；ParentID / TargetPath / BasePath / BaseDirs 此时描述光鸭账号内的位置。
 	FlashToGuangya bool
 	FlashAccountID int64
+	// NormalUpload 为 true 时跳过秒传，改用普通上传把已下载的本地文件传到光鸭
+	// （秒传未命中后由用户在弹窗里选择「普传到光鸭」触发）。
+	NormalUpload bool
 	// #endregion buei:quark ingest flash to guangya
 }
 
@@ -190,6 +193,8 @@ type Result struct {
 	// #region buei:quark ingest flash to guangya
 	// Flashed 是本次通过秒传入库的文件数。
 	Flashed int `json:"flashed"`
+	// Uploaded 是本次通过普通上传入库的文件数（秒传未命中后改普传）。
+	Uploaded int `json:"uploaded"`
 	// Missed 是未命中秒传而被跳过的文件数；有文件秒传成功时入库仍算部分成功。
 	Missed int `json:"missed"`
 	// MissMessage 是未命中/中断的提示文案（有成功文件时会返回给前端）。

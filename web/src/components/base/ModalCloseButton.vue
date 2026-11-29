@@ -15,7 +15,8 @@ const emit = defineEmits<{ click: [] }>();
     :disabled="disabled"
     @click="emit('click')"
   >
-    <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+    <!-- buei:modal-close-size 图标尺寸同步放大到 18 -->
+    <svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
       <path
         d="M4.646 4.646a.5.5 0 0 1 .708 0L8 7.293l2.646-2.647a.5.5 0 0 1 .708.708L8.707 8l2.647 2.646a.5.5 0 0 1-.708.708L8 8.707l-2.646 2.647a.5.5 0 0 1-.708-.708L7.293 8 4.646 5.354a.5.5 0 0 1 0-.708z"
       />
@@ -28,8 +29,10 @@ const emit = defineEmits<{ click: [] }>();
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  /* #region buei:modal-close-size */
+  width: 38px;
+  height: 38px;
+  /* #endregion buei:modal-close-size */
   padding: 0;
   border: none;
   border-radius: var(--radius-xs);

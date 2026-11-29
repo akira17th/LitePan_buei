@@ -485,10 +485,16 @@ const targetFilesRefreshKey = ref(0);
 // 弹窗里每个文件一行下载进度（key 为夸克文件 id），以及取消状态。
 const transferFiles = ref<Record<string, QuarkIngestProgressFile>>({});
 const ingestCanceling = ref(false);
+// 有文件未命中秒传（含部分成功），可改用「普传后入库」。
+const flashMissed = ref(false);
 // #endregion buei:quark ingest flash to guangya
 const transferResult = ref({
   renamed: 0,
   renameSkipped: 0,
+  // #region buei:quark ingest normal upload fallback
+  missed: 0,
+  uploaded: 0,
+  // #endregion buei:quark ingest normal upload fallback
   strmGenerated: 0,
   strmMatched: false,
   strmError: "",
@@ -743,7 +749,7 @@ watch(autoStrm, (on) => {
 // 入库阶段进度：由后端记录，前端轮询展示「入库中 → 重命名 → 生成 STRM」。
 // #region buei:quark ingest flash to guangya
 // 夸克入库多了「下载」「秒传」两个阶段，这里统一成超集。
-type TransferPhase = GuangyaShareTransferPhase | "download" | "flash";
+type TransferPhase = GuangyaShareTransferPhase | "download" | "flash" | "upload";
 const transferPhase = ref<TransferPhase>("");
 // #endregion buei:quark ingest flash to guangya
 let progressTimer: number | undefined;
@@ -783,6 +789,8 @@ interface PendingTransfer {
   // #region buei:quark ingest flash to guangya
   flashToGuangya?: boolean;
   flashAccountId?: number;
+  // normalUpload: 跳过秒传，直接用已下载文件普通上传（秒传未命中后的「普传后入库」）。
+  normalUpload?: boolean;
   // #endregion buei:quark ingest flash to guangya
 }
 
@@ -3032,6 +3040,7 @@ function resetTransferDialog() {
   // #region buei:quark ingest flash to guangya
   resetTransferFiles();
   ingestCanceling.value = false;
+  flashMissed.value = false;
   // #endregion buei:quark ingest flash to guangya
 }
 
@@ -3064,10 +3073,13 @@ type TransferDownloadRow = {
   tone: "active" | "done" | "failed";
 };
 
-// 每个文件一行：等待下载 / 下载中 / 100% 等待秒传 / 已秒传 / 未命中提示。
+// 每个文件一行：等待下载 / 下载中 / 100% 等待秒传 / 已秒传 / 未命中提示；
+// 普传模式下改为：等待上传 / 上传中 / 已上传。
 const transferDownloadRows = computed<TransferDownloadRow[]>(() => {
   const pending = pendingTransfer.value;
   if (!pending?.flashToGuangya) return [];
+  // 秒传未命中后改普传：文件已在本地，不再有下载与秒传阶段。
+  const uploadOnly = pending.normalUpload === true;
   return pending.files.map((file) => {
     const state = transferFiles.value[file.fileId];
     const stage = state?.stage || "queued";
@@ -3077,19 +3089,38 @@ const transferDownloadRows = computed<TransferDownloadRow[]>(() => {
     const speed = state?.speed || 0;
 
     let percent = 0;
-    if (stage === "flashed" || stage === "failed" || stage === "downloaded") {
+    if (
+      stage === "flashed" ||
+      stage === "uploaded" ||
+      stage === "failed" ||
+      stage === "downloaded"
+    ) {
       percent = 100;
     } else if (total > 0) {
       percent = Math.min(100, Math.max(0, Math.round((downloaded / total) * 100)));
     }
 
-    let detail = "等待下载";
+    let detail = uploadOnly ? "等待上传" : "等待下载";
     if (stage === "flashed") {
       detail = "已秒传";
+    } else if (stage === "uploaded") {
+      detail = "已上传";
     } else if (stage === "failed") {
       detail = state?.message || "入库失败";
     } else if (stage === "downloaded") {
-      detail = "100% · 等待秒传";
+      detail = uploadOnly ? "等待上传" : "100% · 等待秒传";
+    } else if (stage === "uploading") {
+      const parts: string[] = [];
+      if (total > 0) {
+        parts.push(`${Math.round((downloaded / total) * 100)}%`);
+        parts.push(`${formatSize(downloaded)} / ${formatSize(total)}`);
+      } else if (downloaded > 0) {
+        parts.push(formatSize(downloaded));
+      }
+      if (speed > 0) parts.push(`${formatSize(speed)}/s`);
+      detail = ["上传中", ...parts].join(" · ");
+    } else if (stage === "downloading" && uploadOnly) {
+      detail = "等待上传";
     } else if (stage === "downloading") {
       const parts: string[] = [];
       if (total > 0) {
@@ -3102,7 +3133,11 @@ const transferDownloadRows = computed<TransferDownloadRow[]>(() => {
     }
 
     const tone: TransferDownloadRow["tone"] =
-      stage === "flashed" ? "done" : stage === "failed" ? "failed" : "active";
+      stage === "flashed" || stage === "uploaded"
+        ? "done"
+        : stage === "failed"
+          ? "failed"
+          : "active";
     return { id: file.fileId, name, detail, percent, tone };
   });
 });
@@ -3110,7 +3145,7 @@ const transferDownloadRows = computed<TransferDownloadRow[]>(() => {
 const canCancelTransfer = computed(
   () =>
     transferDownloadRows.value.length > 0 &&
-    transferPhase.value === "download" &&
+    (transferPhase.value === "download" || transferPhase.value === "upload") &&
     !ingestCanceling.value,
 );
 
@@ -3286,6 +3321,9 @@ async function confirmTransfer() {
     transferResult.value = {
       renamed,
       renameSkipped,
+      // 光鸭分享入库没有秒传/普传统计。
+      missed: 0,
+      uploaded: 0,
       strmGenerated,
       strmMatched,
       strmError,
@@ -3368,6 +3406,7 @@ async function confirmQuarkTransfer(pending: PendingTransfer) {
   // #region buei:quark ingest flash to guangya
   resetTransferFiles();
   ingestCanceling.value = false;
+  flashMissed.value = false;
   // #endregion buei:quark ingest flash to guangya
   const progressId = newProgressId();
   progressIdRef = progressId;
@@ -3414,12 +3453,17 @@ async function confirmQuarkTransfer(pending: PendingTransfer) {
       // #region buei:quark ingest flash to guangya
       flash_to_guangya: pending.flashToGuangya === true,
       flash_account_id: pending.flashToGuangya ? pending.flashAccountId || 0 : 0,
+      normal_upload: pending.flashToGuangya === true && pending.normalUpload === true,
       // #endregion buei:quark ingest flash to guangya
     };
     const res = await bueiQuarkIngestApi.transfer(payload);
     transferResult.value = {
       renamed: res.renamed || 0,
       renameSkipped: res.rename_skipped || 0,
+      // #region buei:quark ingest normal upload fallback
+      missed: res.missed || 0,
+      uploaded: res.uploaded || 0,
+      // #endregion buei:quark ingest normal upload fallback
       strmGenerated: res.strm_generated || 0,
       strmMatched: !!res.strm_matched,
       strmError: res.strm_error || "",
@@ -3433,6 +3477,10 @@ async function confirmQuarkTransfer(pending: PendingTransfer) {
       scrapeProgress.value = null;
       watchScrapeProgress(Number(pending.scrapeTaskId));
     }
+    // #region buei:quark ingest normal upload fallback
+    // 部分文件未命中秒传：已秒传的照常走完联动，后续步骤结束后再提供「普传后入库」。
+    if (pending.flashToGuangya && (res.missed || 0) > 0) flashMissed.value = true;
+    // #endregion buei:quark ingest normal upload fallback
     clearSelection();
     transferDone.value = true;
     targetFilesRefreshKey.value += 1;
@@ -3451,6 +3499,8 @@ async function confirmQuarkTransfer(pending: PendingTransfer) {
     // 未命中秒传的详细原因已经显示在弹窗的下载行里，这里不再重复弹长文案。
     const message = getApiErrorMessage(error, "入库失败");
     if (!message.includes("未命中")) toast.error(message);
+    // 全部文件都没入库且原因是未命中秒传：保留弹窗，提供「普传后入库」。
+    flashMissed.value = pending.flashToGuangya === true && message.includes("未命中");
     // #endregion buei:quark ingest flash to guangya
     stopProgressPolling();
     progressIdRef = "";
@@ -3465,6 +3515,31 @@ async function confirmQuarkTransfer(pending: PendingTransfer) {
     transferring.value = false;
   }
 }
+
+// #region buei:quark ingest normal upload fallback
+// 「普传后入库」：复用已下载的本地文件做普通上传，只提交尚未入库的文件。
+function retryWithNormalUpload() {
+  const pending = pendingTransfer.value;
+  if (!pending || transferring.value) return;
+  const remaining = pending.files.filter((file) => {
+    const stage = transferFiles.value[file.fileId]?.stage;
+    return stage !== "flashed" && stage !== "uploaded";
+  });
+  if (!remaining.length) {
+    toast.info("没有需要普传的文件");
+    return;
+  }
+  const names = new Set(remaining.map((file) => file.newName || file.originalName));
+  pending.files = remaining;
+  pending.count = remaining.length;
+  pending.renames = pending.renames.filter((row) => names.has(row.newName));
+  pending.normalUpload = true;
+  flashMissed.value = false;
+  transferDone.value = false;
+  transferPhase.value = "";
+  void confirmQuarkTransfer(pending);
+}
+// #endregion buei:quark ingest normal upload fallback
 
 function goPage(delta: number) {
   page.value = Math.min(totalPages.value, Math.max(1, page.value + delta));
@@ -4466,14 +4541,19 @@ onBeforeUnmount(() => {
     :hint="
       pendingTransfer?.provider === 'quark'
         ? pendingTransfer?.flashToGuangya
-          ? '勾选的文件先下载到服务器，再仅秒传到光鸭目标目录；未命中会中止并保留临时文件。'
+          ? '勾选的文件先全部下载到服务器并逐个尝试秒传；未命中的可改用「普传后入库」，已下载的文件无需重新下载。'
           : '仅移动勾选的文件，收藏文件夹会同步改名。'
         : '勾选的文件会移动到目标文件夹。'
     "
+    :progress-title="pendingTransfer?.normalUpload ? '上传进度' : '下载进度'"
+    :missing-count="transferResult.missed"
+    :uploaded-count="transferResult.uploaded"
     :download-rows="transferDownloadRows"
     :can-cancel="canCancelTransfer"
     :canceling="ingestCanceling"
+    :flash-missed="flashMissed"
     @cancel-task="cancelQuarkIngest"
+    @upload-normal="retryWithNormalUpload"
     @confirm="confirmTransfer"
     @cancel="cancelTransferConfirm"
     @stay="stayAfterTransfer"

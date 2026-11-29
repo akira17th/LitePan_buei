@@ -54,9 +54,17 @@ const props = withDefaults(
     /** 是否显示取消按钮（仅下载中可取消）。 */
     canCancel?: boolean;
     canceling?: boolean;
+    /** 有文件未命中秒传时，footer 里显示「普传后入库」。 */
+    flashMissed?: boolean;
+    /** 未命中秒传的文件数（部分成功时用于结果摘要）。 */
+    missingCount?: number;
+    /** 其中通过普通上传入库的文件数。 */
+    uploadedCount?: number;
+    /** 逐文件进度列表的标题（下载 / 上传）。 */
+    progressTitle?: string;
     // #endregion buei:quark ingest flash to guangya
   }>(),
-  { actionLabel: "入库", hint: "" },
+  { actionLabel: "入库", hint: "", progressTitle: "下载 / 上传进度" },
 );
 
 const emit = defineEmits<{
@@ -66,6 +74,8 @@ const emit = defineEmits<{
   open: [];
   // #region buei:quark ingest flash to guangya
   cancelTask: [];
+  /** 秒传未命中后改用普通上传继续入库。 */
+  uploadNormal: [];
   // #endregion buei:quark ingest flash to guangya
 }>();
 
@@ -121,8 +131,19 @@ function stepState(key: string, index: number, skipped: boolean): StepState {
 function stepDetail(key: string) {
   if (!props.done) return "";
   switch (key) {
-    case "transfer":
+    case "transfer": {
+      // #region buei:quark ingest normal upload fallback
+      const missing = props.missingCount || 0;
+      const uploaded = props.uploadedCount || 0;
+      if (missing > 0) {
+        return `${Math.max(0, props.count - missing)} 项已${props.actionLabel}，${missing} 项未命中秒传`;
+      }
+      if (uploaded > 0) {
+        return `${props.count} 项已${props.actionLabel}（其中 ${uploaded} 项普传）`;
+      }
+      // #endregion buei:quark ingest normal upload fallback
       return `${props.count} 项已${props.actionLabel}`;
+    }
     case "rename":
       if (!props.renames.length) return "未启用";
       if (props.renameSkipped) return `已重命名 ${props.renamed || 0} 项，${props.renameSkipped} 项失败`;
@@ -181,6 +202,12 @@ const steps = computed(() => {
 
 const phaseText = computed(() => {
   switch (props.phase) {
+    case "download":
+      return "下载中…";
+    case "flash":
+      return "秒传中…";
+    case "upload":
+      return "上传中…";
     case "rename":
       return "重命名中…";
     case "strm":
@@ -216,6 +243,16 @@ const phaseText = computed(() => {
         目标文件夹不存在时会自动创建。
       </p>
       <p v-if="hint && !done" class="gysc__hint">{{ hint }}</p>
+      <!-- #region buei:quark ingest normal upload fallback -->
+      <p v-if="flashMissed" class="gysc__notice">
+        <template v-if="done && asyncRunning">
+          有文件未命中秒传；联动处理结束后可改用「普传后入库」。
+        </template>
+        <template v-else>
+          有文件未命中秒传，可改用「普传后入库」继续，已下载的文件无需重新下载。
+        </template>
+      </p>
+      <!-- #endregion buei:quark ingest normal upload fallback -->
 
       <div v-if="loading || done" class="gysc__steps">
         <div
@@ -249,7 +286,7 @@ const phaseText = computed(() => {
       <!-- #region buei:quark ingest flash to guangya -->
       <div v-if="downloadRows && downloadRows.length" class="gysc__dl">
         <div class="gysc__dl-head">
-          <span class="gysc__dl-title">下载进度</span>
+          <span class="gysc__dl-title">{{ progressTitle }}</span>
           <AppButton
             v-if="canCancel"
             size="sm"
@@ -309,11 +346,35 @@ const phaseText = computed(() => {
     <template #footer>
       <template v-if="done">
         <AppButton variant="cancel" @click="emit('stay')">留在这里</AppButton>
-        <AppButton variant="primary" @click="emit('open')">去前台查看</AppButton>
+        <!-- #region buei:quark ingest normal upload fallback -->
+        <AppButton
+          v-if="flashMissed && !asyncRunning"
+          variant="primary"
+          @click="emit('uploadNormal')"
+        >
+          普传后入库
+        </AppButton>
+        <!-- #endregion buei:quark ingest normal upload fallback -->
+        <AppButton :variant="flashMissed && !asyncRunning ? 'secondary' : 'primary'" @click="emit('open')">
+          去前台查看
+        </AppButton>
       </template>
       <template v-else>
-        <AppButton variant="cancel" :disabled="loading" @click="emit('cancel')">再检查一下</AppButton>
-        <AppButton variant="primary" :disabled="loading" @click="emit('confirm')">
+        <!-- #region buei:quark ingest normal upload fallback -->
+        <AppButton
+          v-if="flashMissed"
+          variant="primary"
+          :disabled="loading"
+          @click="emit('uploadNormal')"
+        >
+          {{ loading ? phaseText : "普传后入库" }}
+        </AppButton>
+        <!-- #endregion buei:quark ingest normal upload fallback -->
+        <AppButton
+          :variant="flashMissed ? 'secondary' : 'primary'"
+          :disabled="loading"
+          @click="emit('confirm')"
+        >
           {{ loading ? phaseText : `开始${actionLabel}` }}
         </AppButton>
       </template>
@@ -358,6 +419,19 @@ const phaseText = computed(() => {
   font-size: 11px;
   line-height: 1.5;
 }
+
+/* #region buei:quark ingest normal upload fallback */
+.gysc__notice {
+  margin: -4px 0 12px;
+  padding: 6px 9px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, #f59e0b 12%, var(--surface));
+  color: #b45309;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+/* #endregion buei:quark ingest normal upload fallback */
 
 /* 入库阶段进度条：每个步骤的结果显示在自身下方 */
 .gysc__steps {

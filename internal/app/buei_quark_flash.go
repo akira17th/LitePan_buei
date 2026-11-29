@@ -53,4 +53,28 @@ func (d *bueiQuarkFlashDeps) FlashUpload(ctx context.Context, accountID int64, l
 	})
 }
 
+// Upload 是秒传未命中后的兜底：用普通上传（LocalUploader）把已下载的本地文件传到光鸭。
+func (d *bueiQuarkFlashDeps) Upload(ctx context.Context, accountID int64, localPath, fileName, parentID string, onProgress func(done, total int64)) error {
+	if d.exec == nil {
+		return domain.Errorf(domain.CodeInternal, "驱动执行器未就绪")
+	}
+	return d.exec.Run(ctx, accountID, func(drv driver.Driver) error {
+		uploader, ok := drv.(driver.LocalUploader)
+		if !ok {
+			return domain.Errorf(domain.CodeNotImplement, "目标账号驱动不支持本地上传")
+		}
+		var progress driver.UploadProgress
+		if onProgress != nil {
+			progress = func(uploaded, total int64, _ string) { onProgress(uploaded, total) }
+		}
+		_, err := uploader.UploadLocalFile(ctx, driver.LocalUploadRequest{
+			LocalPath:  localPath,
+			FileName:   fileName,
+			ParentID:   parentID,
+			OnProgress: progress,
+		})
+		return err
+	})
+}
+
 // #endregion buei:quark ingest flash to guangya

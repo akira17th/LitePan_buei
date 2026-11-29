@@ -66,4 +66,29 @@ func TestProgressTrackerCancelFlag(t *testing.T) {
 	}
 }
 
+// 普传进度要保留 uploading 阶段，不能被子文件状态改成下载态。
+func TestProgressTrackerSetUploadKeepsUploadStage(t *testing.T) {
+	tracker := newProgressTracker()
+	tracker.start("p1")
+	tracker.queueFiles("p1", map[string]string{"f1": "a.mkv"})
+	tracker.setUpload("p1", "f1", "a.mkv", 20, 100)
+
+	progress, ok := tracker.get("p1")
+	if !ok {
+		t.Fatal("进度条目应存在")
+	}
+	item := progress.Files["f1"]
+	if item.Stage != FileStageUploading {
+		t.Fatalf("普传中阶段应为 uploading，got %q", item.Stage)
+	}
+	if item.Downloaded != 20 || item.Total != 100 {
+		t.Fatalf("普传应上报字节进度，got %+v", item)
+	}
+
+	tracker.setUpload("p1", "f1", "a.mkv", 100, 100)
+	if got := tracker.entries["p1"].Files["f1"].Stage; got != FileStageUploaded {
+		t.Fatalf("传完应为 uploaded，got %q", got)
+	}
+}
+
 // #endregion buei:quark ingest flash to guangya

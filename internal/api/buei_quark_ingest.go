@@ -154,6 +154,8 @@ func (h *Handler) bueiQuarkIngestTransfer(w http.ResponseWriter, r *http.Request
 		// #region buei:quark ingest flash to guangya
 		FlashToGuangya bool  `json:"flash_to_guangya"`
 		FlashAccountID int64 `json:"flash_account_id"`
+		// NormalUpload 为 true 时跳过秒传，改用普通上传（秒传未命中后的「普传到光鸭」）。
+		NormalUpload bool `json:"normal_upload"`
 		// #endregion buei:quark ingest flash to guangya
 		Files []struct {
 			FileID       string `json:"file_id"`
@@ -224,6 +226,7 @@ func (h *Handler) bueiQuarkIngestTransfer(w http.ResponseWriter, r *http.Request
 		// #region buei:quark ingest flash to guangya
 		FlashToGuangya: in.FlashToGuangya,
 		FlashAccountID: in.FlashAccountID,
+		NormalUpload:   in.NormalUpload,
 		// #endregion buei:quark ingest flash to guangya
 	})
 	if err != nil {
@@ -235,6 +238,7 @@ func (h *Handler) bueiQuarkIngestTransfer(w http.ResponseWriter, r *http.Request
 		"renamed":        res.Renamed,
 		"rename_skipped": res.RenameSkipped,
 		"flashed":        res.Flashed,     // buei:quark ingest flash to guangya
+		"uploaded":       res.Uploaded,    // buei:quark ingest normal upload fallback
 		"missed":         res.Missed,      // buei:quark ingest flash to guangya
 		"miss_message":   res.MissMessage, // buei:quark ingest flash to guangya
 		"strm_generated": res.StrmGenerated,

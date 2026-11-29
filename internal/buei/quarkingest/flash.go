@@ -28,6 +28,8 @@ type FlashDeps interface {
 	Download(ctx context.Context, accountID int64, fileID, destPath string, onProgress func(done, total int64)) (int64, error)
 	// FlashUpload 只做秒传；未命中时返回包装了 driver.ErrFlashMiss 的错误。
 	FlashUpload(ctx context.Context, accountID int64, localPath, fileName, parentID string) error
+	// Upload 是普通上传兜底：秒传未命中后，用已下载的本地文件直接传到光鸭。
+	Upload(ctx context.Context, accountID int64, localPath, fileName, parentID string, onProgress func(done, total int64)) error
 }
 
 // SetFlash 注入秒传依赖。
@@ -197,17 +199,19 @@ func (s *Service) ingestFlash(
 
 	// 已秒传成功的源文件 id：入库后连同本地临时文件一起清理。
 	flashedIDs := make([]string, 0, len(files))
+	// 未命中秒传的文件名：全部文件都会先下载并尝试秒传，最后统一处理未命中的部分。
+	missedNames := make([]string, 0, len(files))
 
 	// 中断（未命中/失败）时：只要有文件已秒传成功，就继续执行后续联动动作，
 	// 并按「部分成功」返回（提示文案通过 miss_message 带给前端，弹窗里同时保留提示）。
 	abort := func(cause error) (*Result, error) {
-		if result.Flashed > 0 {
+		if result.Flashed+result.Uploaded > 0 {
 			s.deleteFlashedSources(ctx, in.AccountID, in.SourceParentID, flashedIDs)
 			*asyncPending = s.runIngestFollowUps(ctx, in, in.FlashAccountID, targetParentID, targetPath, progressID, result)
 			result.Missed++
 			result.MissMessage = cause.Error()
-			s.logger().Info("夸克入库部分成功，已秒传的文件继续执行联动动作",
-				"flashed", result.Flashed, "error", cause)
+			s.logger().Info("夸克入库部分成功，已入库的文件继续执行联动动作",
+				"flashed", result.Flashed, "uploaded", result.Uploaded, "error", cause)
 			return result, nil
 		}
 		return nil, cause
@@ -261,16 +265,43 @@ func (s *Service) ingestFlash(
 			return nil, s.flashCanceled(rootDir)
 		}
 
+		// #region buei:quark ingest normal upload fallback
+		// 用户选择「普传到光鸭」：跳过秒传，直接用已下载的本地文件做普通上传。
+		if in.NormalUpload {
+			s.progress.setPhase(progressID, PhaseUpload)
+			s.progress.setFileStage(progressID, file.FileID, FileStageUploading, "")
+			if err := s.flash.Upload(runCtx, in.FlashAccountID, dest, name, targetParentID, func(done, total int64) {
+				s.progress.setUpload(progressID, file.FileID, name, done, total)
+			}); err != nil {
+				if s.progress.isCanceled(progressID) {
+					s.progress.setFileStage(progressID, file.FileID, FileStageFailed, "已取消入库")
+					return nil, s.flashCanceled(rootDir)
+				}
+				s.progress.setFileStage(progressID, file.FileID, FileStageFailed, "上传失败")
+				s.logger().Warn("夸克入库普通上传到光鸭失败", "account_id", in.FlashAccountID, "name", name, "error", err)
+				return abort(domain.Wrap(domain.CodeDriverError, fmt.Errorf("上传「%s」失败：%w", name, err)))
+			}
+			if name != strings.TrimSpace(file.OriginalName) {
+				result.Renamed++
+			}
+			result.Uploaded++
+			flashedIDs = append(flashedIDs, file.FileID)
+			s.progress.setFileStage(progressID, file.FileID, FileStageUploaded, "")
+			_ = os.Remove(dest)
+			delete(manifest.Files, file.FileID)
+			manifest.UpdatedAt = time.Now().UTC()
+			_ = writeFlashManifest(rootDir, manifest)
+			continue
+		}
+		// #endregion buei:quark ingest normal upload fallback
+
 		s.progress.setPhase(progressID, PhaseFlash)
 		if err := s.flash.FlashUpload(ctx, in.FlashAccountID, dest, name, targetParentID); err != nil {
 			if errors.Is(err, driver.ErrFlashMiss) {
-				// 保留临时文件与清单：源文件已打上「已下载」标记，下次入库无需重新下载。
-				s.progress.setFileStage(progressID, file.FileID, FileStageFailed, "未命中秒传，已中止入库")
-				return abort(domain.Errorf(
-					domain.CodeValidation,
-					"文件「%s」未命中光鸭秒传，已中止入库；已下载的文件保留在 %s，下次入库无需重新下载",
-					name, fileDir,
-				))
+				// 未命中不影响其它文件：保留本地文件与清单继续处理下一个，最后统一提示。
+				missedNames = append(missedNames, name)
+				s.progress.setFileStage(progressID, file.FileID, FileStageFailed, "未命中秒传")
+				continue
 			}
 			s.progress.setFileStage(progressID, file.FileID, FileStageFailed, "秒传失败")
 			s.logger().Warn("夸克入库秒传到光鸭失败", "account_id", in.FlashAccountID, "name", name, "error", err)
@@ -288,8 +319,27 @@ func (s *Service) ingestFlash(
 		manifest.UpdatedAt = time.Now().UTC()
 		_ = writeFlashManifest(rootDir, manifest)
 	}
-	keepDir = false
-	result.Moved = result.Flashed
+	// 有未命中的文件时保留临时目录，方便改用「普传后入库」时直接复用已下载的文件。
+	keepDir = len(missedNames) > 0
+	result.Moved = result.Flashed + result.Uploaded
+
+	if len(missedNames) > 0 {
+		result.Missed = len(missedNames)
+		result.MissMessage = fmt.Sprintf(
+			"有 %d 个文件未命中光鸭秒传：%s；可改用「普传后入库」继续，已下载的文件保留在 %s，无需重新下载",
+			len(missedNames), summarizeNames(missedNames), fileDir,
+		)
+		if result.Flashed+result.Uploaded == 0 {
+			// 一个都没入库：按失败返回，前端保留弹窗并给出「普传后入库」。
+			return nil, domain.Errorf(domain.CodeValidation, "%s", result.MissMessage)
+		}
+		// 部分成功：已入库的照常走完联动动作，未命中的留给前端决定是否普传。
+		s.deleteFlashedSources(ctx, in.AccountID, in.SourceParentID, flashedIDs)
+		*asyncPending = s.runIngestFollowUps(ctx, in, in.FlashAccountID, targetParentID, targetPath, progressID, result)
+		s.logger().Info("夸克入库部分成功，未命中文件等待选择普传",
+			"flashed", result.Flashed, "uploaded", result.Uploaded, "missed", result.Missed)
+		return result, nil
+	}
 
 	// 入库完成：删除收藏文件夹中的源文件（本地临时文件已在秒传成功后逐个删除）。
 	s.deleteFlashedSources(ctx, in.AccountID, in.SourceParentID, flashedIDs)
@@ -303,6 +353,26 @@ func (s *Service) ingestFlash(
 		"count", result.Flashed,
 	)
 	return result, nil
+}
+
+// summarizeNames 把文件名拼成提示文案，最多列 3 个，其余用「等」收尾。
+func summarizeNames(names []string) string {
+	if len(names) == 0 {
+		return ""
+	}
+	limit := len(names)
+	if limit > 3 {
+		limit = 3
+	}
+	parts := make([]string, 0, limit+1)
+	for _, name := range names[:limit] {
+		parts = append(parts, "「"+name+"」")
+	}
+	text := strings.Join(parts, "、")
+	if len(names) > limit {
+		text += fmt.Sprintf(" 等 %d 个", len(names))
+	}
+	return text
 }
 
 // reuseStagedFile 尝试复用上次已下载的文件；文件名/目录变化时就地改名，不重新下载。

@@ -19,6 +19,8 @@ const (
 	// #region buei:quark ingest flash to guangya
 	PhaseDownload = "download"
 	PhaseFlash    = "flash"
+	// PhaseUpload 是「秒传未命中 → 普通上传」的兜底阶段。
+	PhaseUpload = "upload"
 	// #endregion buei:quark ingest flash to guangya
 )
 
@@ -67,6 +69,8 @@ const (
 	FileStageDownloading = "downloading"
 	FileStageDownloaded  = "downloaded"
 	FileStageFlashed     = "flashed"
+	FileStageUploading   = "uploading"
+	FileStageUploaded    = "uploaded"
 	FileStageFailed      = "failed"
 )
 
@@ -260,7 +264,7 @@ func (t *progressTracker) setFileStage(id, fileID, stage, message string) {
 	if message != "" {
 		item.Message = message
 	}
-	if stage == FileStageFlashed || stage == FileStageFailed {
+	if stage == FileStageFlashed || stage == FileStageUploaded || stage == FileStageFailed {
 		item.Speed = 0
 	}
 	entry.Files[fileID] = item
@@ -270,6 +274,16 @@ func (t *progressTracker) setFileStage(id, fileID, stage, message string) {
 
 // setDownload 更新下载进度；速度按 0.3s 采样并对相邻值做指数平滑，避免抖动。
 func (t *progressTracker) setDownload(id, fileID, file string, done, total int64) {
+	t.setTransferProgress(id, fileID, file, done, total, FileStageDownloading, FileStageDownloaded)
+}
+
+// setUpload 更新普传（普通上传）进度；阶段与下载区分，避免被下载态覆盖。
+func (t *progressTracker) setUpload(id, fileID, file string, done, total int64) {
+	t.setTransferProgress(id, fileID, file, done, total, FileStageUploading, FileStageUploaded)
+}
+
+// setTransferProgress 是下载 / 上传共用的字节进度更新；activeStage / doneStage 决定单文件阶段。
+func (t *progressTracker) setTransferProgress(id, fileID, file string, done, total int64, activeStage, doneStage string) {
 	if t == nil {
 		return
 	}
@@ -319,12 +333,12 @@ func (t *progressTracker) setDownload(id, fileID, file string, done, total int64
 		if item.Name == "" {
 			item.Name = file
 		}
-		item.Stage = FileStageDownloading
+		item.Stage = activeStage
 		item.Downloaded = done
 		item.Total = total
 		item.Speed = entry.Speed
 		if total > 0 && done >= total {
-			item.Stage = FileStageDownloaded
+			item.Stage = doneStage
 		}
 		entry.Files[fileID] = item
 	}
