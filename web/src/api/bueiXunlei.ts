@@ -113,8 +113,8 @@ export const bueiXunleiApi = {
     http.postWithTimeout<XunleiParseResult>("/admin/tools/xunlei-ingest/parse", payload, 120000),
   transfer: (payload: XunleiTransferPayload) =>
     http.postWithTimeout<XunleiTransferResult>("/admin/tools/xunlei-ingest/transfer", payload, 600000),
-  /** 只保存收藏（凭证非必填时使用），不解析分享。 */
-  save: (payload: { url: string; pass_code?: string }) =>
+  /** 只保存收藏（秒传 JSON 非必填），不解析分享。 */
+  save: (payload: { url: string; pass_code?: string; saved_link_id?: number }) =>
     http.post<{ saved_link_id: number }>("/admin/tools/xunlei-ingest/saved", payload),
   /** 把勾选的文件标记为已丢弃。 */
   discard: (payload: { saved_link_id: number; account_id?: number; files: { path: string; original_name: string; new_name: string }[] }) =>
@@ -124,6 +124,9 @@ export const bueiXunleiApi = {
     http.get<{ preset: Record<string, unknown> | null }>(
       `/admin/tools/xunlei-ingest/preset?favorite_id=${favoriteId}`,
     ),
+  /** 只更新收藏的秒传 JSON（不影响保存位置 / 重命名 / 联动动作）。 */
+  savePresetJSON: (payload: { favorite_id: number; flash_json: string }) =>
+    http.put<{ saved: boolean }>("/admin/tools/xunlei-ingest/preset-json", payload),
   /** 保存迅雷收藏的入库选项（点入库时先保存再执行）。 */
   savePreset: (payload: Record<string, unknown>) =>
     http.put<{ saved: boolean }>("/admin/tools/xunlei-ingest/preset", payload),

@@ -48,10 +48,25 @@ func (h *Handler) bueiXunleiParse(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, err)
 			return
 		}
+		var jsonFiles []bueiXunleiFileStateDTO
+		if h.buei.GuangyaShare != nil && in.SavedLinkID > 0 {
+			if states, lerr := h.buei.GuangyaShare.ListXunleiFiles(r.Context(), in.SavedLinkID); lerr == nil {
+				for _, state := range states {
+					jsonFiles = append(jsonFiles, bueiXunleiFileStateDTO{
+						FileID:       state.FileID,
+						OriginalName: state.OriginalName,
+						NewName:      state.NewName,
+						Status:       state.Status,
+					})
+				}
+			}
+		}
 		writeOK(w, map[string]any{
-			"mode":       "json",
-			"total_size": doc.TotalSize,
-			"files":      bueiXunleiFilesToDTO(doc.Files),
+			"mode":              "json",
+			"saved_link_id":     in.SavedLinkID,
+			"transferred_files": jsonFiles,
+			"total_size":        doc.TotalSize,
+			"files":             bueiXunleiFilesToDTO(doc.Files),
 		})
 		return
 	}
@@ -141,6 +156,8 @@ func (h *Handler) bueiXunleiSave(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		URL      string `json:"url"`
 		PassCode string `json:"pass_code"`
+		// 编辑已有收藏时传 ID，避免重复创建。
+		SavedLinkID int64 `json:"saved_link_id"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeErr(w, err)
@@ -154,7 +171,7 @@ func (h *Handler) bueiXunleiSave(w http.ResponseWriter, r *http.Request) {
 	if strings.TrimSpace(in.PassCode) != "" {
 		passCode = strings.TrimSpace(in.PassCode)
 	}
-	link, err := h.buei.GuangyaShare.EnsureXunleiFavorite(r.Context(), 0, shareID, in.URL, passCode, "")
+	link, err := h.buei.GuangyaShare.EnsureXunleiFavorite(r.Context(), in.SavedLinkID, shareID, in.URL, passCode, "")
 	if err != nil {
 		writeErr(w, err)
 		return

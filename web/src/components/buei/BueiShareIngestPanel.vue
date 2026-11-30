@@ -498,52 +498,12 @@ const targetFilesRefreshKey = ref(0);
 const transferFiles = ref<Record<string, QuarkIngestProgressFile>>({});
 const ingestCanceling = ref(false);
 // #region buei:xunlei-share-flash
-// 迅雷验证码凭证：{ captcha_token, device_id, saved_at }，存 localStorage 复用。
-const XUNLEI_CREDENTIAL_KEY = "buei_xunlei_credential";
-const XUNLEI_CREDENTIAL_TTL = 20 * 60 * 1000;
-const xunleiCredential = ref<{ captcha_token: string; device_id: string; saved_at: number } | null>(null);
-const xunleiCredentialInput = ref("");
-const xunleiCredentialError = ref("");
-
-function loadXunleiCredential() {
-  try {
-    const raw = window.localStorage.getItem(XUNLEI_CREDENTIAL_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as { captcha_token?: string; device_id?: string; saved_at?: number };
-    if (!parsed?.captcha_token || !parsed?.saved_at) return null;
-    if (Date.now() - parsed.saved_at > XUNLEI_CREDENTIAL_TTL) return null;
-    return { captcha_token: parsed.captcha_token, device_id: parsed.device_id || "", saved_at: parsed.saved_at };
-  } catch {
-    return null;
-  }
-}
-
-function saveXunleiCredential(token: string, deviceId: string) {
-  const value = { captcha_token: token, device_id: deviceId, saved_at: Date.now() };
-  xunleiCredential.value = value;
-  try {
-    window.localStorage.setItem(XUNLEI_CREDENTIAL_KEY, JSON.stringify(value));
-  } catch {
-    // 存储失败不影响本次使用。
-  }
-}
-
-// 支持粘贴 JSON（{"captcha_token":"…","device_id":"…"}）或直接粘贴令牌。
-function parseXunleiCredentialInput(text: string): { captcha_token: string; device_id: string } | null {
-  const raw = text.trim();
-  if (!raw) return null;
-  if (raw.startsWith("{")) {
-    try {
-      const parsed = JSON.parse(raw) as { captcha_token?: string; captchaToken?: string; device_id?: string; deviceId?: string };
-      const token = String(parsed.captcha_token || parsed.captchaToken || "").trim();
-      if (!token) return null;
-      return { captcha_token: token, device_id: String(parsed.device_id || parsed.deviceId || "").trim() };
-    } catch {
-      return null;
-    }
-  }
-  return { captcha_token: raw, device_id: "" };
-}
+// 迅雷收藏改为「秒传 JSON」模式：收藏里保存浏览器脚本导出的 JSON，打开时据此渲染文件列表。
+const xunleiFlashJSON = ref("");
+// 编辑收藏弹窗里的 JSON 输入框。
+const xunleiFlashJSONInput = ref("");
+// 没有 JSON / JSON 无效时表格区的提示。
+const xunleiFlashJSONError = ref("");
 
 // 迅雷分享解析结果（扁平文件列表，带 gcid / size，入库时直接秒传）。
 const xunleiFiles = ref<XunleiShareFile[]>([]);
@@ -552,7 +512,7 @@ const xunleiTitleTouched = ref(false);
 const favoriteIsXunlei = computed(
   () => favoriteDetectedProvider.value === "xunlei" || favoriteEditing.value?.provider === "xunlei",
 );
-// 凭证失效时打开弹窗补粘：记住原收藏，解析时复用而不是新建。
+// 补填 JSON 时记住原收藏，保存时复用而不是新建。
 const xunleiPendingFavorite = ref<GuangyaShareSavedLink | null>(null);
 // #endregion buei:xunlei-share-flash
 // 有文件未命中秒传（含部分成功），可改用「普传后入库」。
@@ -1198,8 +1158,8 @@ function joinPath(base: string, segments: string[]) {
 
 const sanitizedFolderTitle = computed(() => sanitizeFolderName(folderTitle.value));
 // #region buei:xunlei-share-flash
-const xunleiCredentialBlocked = computed(
-  () => provider.value === "xunlei" && !!xunleiCredentialError.value && !xunleiFiles.value.length,
+const xunleiJSONBlocked = computed(
+  () => provider.value === "xunlei" && !!xunleiFlashJSONError.value && !xunleiFiles.value.length,
 );
 // #endregion buei:xunlei-share-flash
 const seasonNumber = computed(() => clampSeason(season.value));
@@ -1990,10 +1950,9 @@ function resetQuarkSource() {
 }
 
 // #region buei:xunlei-share-flash
-// 解析迅雷收藏：优先用缓存凭证，没有或过期时提示粘贴。
-// 凭证失效：打开收藏的编辑弹窗补粘凭证（不会新建收藏）。
-function promptXunleiCredential(link: GuangyaShareSavedLink, message: string) {
-  xunleiCredentialError.value = message;
+// 打开编辑弹窗补填秒传 JSON（不会新建收藏）。
+function promptXunleiFlashJSON(link: GuangyaShareSavedLink, message: string) {
+  xunleiFlashJSONError.value = message;
   xunleiPendingFavorite.value = link;
   favoriteEditing.value = {
     key: `g:${link.id}`,
@@ -2007,59 +1966,49 @@ function promptXunleiCredential(link: GuangyaShareSavedLink, message: string) {
   };
   favoriteLink.value = (link.url || "").trim();
   favoritePassword.value = link.password || "";
-  xunleiCredentialInput.value = "";
+  xunleiFlashJSONInput.value = xunleiFlashJSON.value;
   favoriteError.value = "";
   favoriteDialogOpen.value = true;
 }
 
-// 没有可用凭证时照常打开收藏：左侧表格给出提示，右侧保存位置 / 重命名 / 联动动作正常显示。
-function openXunleiFavoriteWithoutCredential(link: GuangyaShareSavedLink, message: string) {
+// 没有可用 JSON 时照常打开收藏：表格给出提示，保存位置 / 重命名 / 联动动作正常显示。
+function openXunleiFavoriteWithoutJSON(link: GuangyaShareSavedLink, message: string) {
   xunleiPendingFavorite.value = link;
   applyParsedXunlei(
     { saved_link_id: link.id, share_id: link.share_id, files: [], transferred_files: [] } as unknown as XunleiParseResult,
     link,
   );
-  xunleiCredentialError.value = message;
+  xunleiFlashJSONError.value = message;
 }
 
-function editXunleiCredential() {
+function editXunleiFlashJSON() {
   const link = savedLinks.value.find((item) => item.id === Number(activeFavoriteKey.value?.slice(2)));
   if (!link) return;
-  promptXunleiCredential(link, xunleiCredentialError.value || "迅雷凭证已过期，请重新粘贴");
+  promptXunleiFlashJSON(link, xunleiFlashJSONError.value || "请填写秒传 JSON");
 }
 
-async function parseXunleiFavorite(link: GuangyaShareSavedLink, credential?: { captcha_token: string; device_id: string }) {
-  const cred = credential ?? loadXunleiCredential();
-  if (!cred) {
-    openXunleiFavoriteWithoutCredential(link, "迅雷凭证已过期或未填写，请在收藏里粘贴新的凭证");
+// 打开迅雷收藏：读取收藏里保存的秒传 JSON，有就解析成文件列表，没有就给提示。
+async function parseXunleiFavorite(link: GuangyaShareSavedLink) {
+  let json = "";
+  try {
+    const { preset } = await bueiXunleiApi.preset(link.id);
+    json = String((preset as Record<string, unknown> | null)?.flash_json ?? "");
+  } catch {
+    json = "";
+  }
+  xunleiFlashJSON.value = json;
+  if (!json.trim()) {
+    openXunleiFavoriteWithoutJSON(link, "该收藏还没有秒传 JSON，点「填写 JSON」粘贴后再浏览文件");
     return;
   }
   parsing.value = true;
   parseError.value = "";
-  xunleiCredentialError.value = "";
+  xunleiFlashJSONError.value = "";
   try {
-    const res = await bueiXunleiApi.parse({
-      url: link.url || link.share_id.replace(/^xunlei:/, ""),
-      pass_code: link.password || "",
-      captcha_token: cred.captcha_token,
-      device_id: cred.device_id,
-      saved_link_id: link.id,
-    });
-    saveXunleiCredential(cred.captcha_token, cred.device_id);
+    const res = await bueiXunleiApi.parse({ json, saved_link_id: link.id });
     applyParsedXunlei(res, link);
   } catch (error) {
-    const message = getApiErrorMessage(error, "解析迅雷分享失败");
-    parseError.value = message;
-    if (message.includes("验证码")) {
-      // 令牌失效：清掉缓存并让用户重新粘贴。
-      try {
-        window.localStorage.removeItem(XUNLEI_CREDENTIAL_KEY);
-      } catch {
-        // 忽略。
-      }
-      xunleiCredential.value = null;
-      openXunleiFavoriteWithoutCredential(link, message);
-    }
+    openXunleiFavoriteWithoutJSON(link, getApiErrorMessage(error, "解析秒传 JSON 失败"));
   } finally {
     parsing.value = false;
   }
@@ -2071,7 +2020,7 @@ function applyParsedXunlei(res: XunleiParseResult, link?: GuangyaShareSavedLink)
   activeQuarkFavorite.value = null;
   quarkSourceItems.value = [];
   quarkSourceError.value = "";
-  xunleiCredentialError.value = "";
+  xunleiFlashJSONError.value = "";
   xunleiFiles.value = res.files || [];
   if (res.saved_link_id) activeFavoriteKey.value = `g:${res.saved_link_id}`;
   const items: GuangyaShareItem[] = xunleiFiles.value.map((file, index) => ({
@@ -2137,6 +2086,9 @@ async function applyXunleiPreset(favoriteId: number) {
     const { preset } = await bueiXunleiApi.preset(favoriteId);
     if (!preset) return;
     const value = preset as Record<string, unknown>;
+    if (typeof value.flash_json === "string" && value.flash_json.trim()) {
+      xunleiFlashJSON.value = value.flash_json;
+    }
     restoringEmby = true;
     if (Number(value.account_id) > 0) {
       destination.value = {
@@ -2178,6 +2130,7 @@ async function saveXunleiPreset(favoriteId: number) {
   const title = sanitizedFolderTitle.value;
   await bueiXunleiApi.savePreset({
     favorite_id: favoriteId,
+    flash_json: xunleiFlashJSON.value,
     account_id: destination.value.accountId,
     parent_id: destination.value.parentId,
     base_path: destination.value.path,
@@ -2487,6 +2440,9 @@ function resetFavoriteDialog() {
   favoriteEditing.value = null;
   favoriteLink.value = "";
   favoritePassword.value = "";
+  // #region buei:xunlei-share-flash
+  xunleiFlashJSONInput.value = "";
+  // #endregion buei:xunlei-share-flash
   // #region buei:guangya magnet ingest
   // 默认选带 VIP 标记的光鸭账号（多个时优先第一个 VIP）。
   const vipAccount = guangyaAccounts.value.find((a) => (a.profile_vip || "").trim() !== "");
@@ -2523,7 +2479,7 @@ function closeFavoriteDialog() {
   // #endregion buei:guangya magnet ingest
   // #region buei:xunlei-share-flash
   xunleiPendingFavorite.value = null;
-  xunleiCredentialInput.value = "";
+  xunleiFlashJSONInput.value = "";
   // #endregion buei:xunlei-share-flash
   favoriteDialogOpen.value = false;
   favoriteFolderPickerOpen.value = false;
@@ -2557,6 +2513,24 @@ function openEditGuangyaFavorite(favorite: UnifiedFavorite) {
   favoriteLink.value = link.url || link.share_id;
   favoritePassword.value = link.password || "";
   favoriteError.value = "";
+  // #region buei:xunlei-share-flash
+  // 迅雷收藏回填已保存的秒传 JSON（列表里直接编辑时也要能带出来）。
+  xunleiFlashJSONInput.value = "";
+  if (link.share_id?.startsWith("xunlei:")) {
+    xunleiFlashJSONInput.value = xunleiFlashJSON.value;
+    void bueiXunleiApi
+      .preset(link.id)
+      .then(({ preset }) => {
+        const json = String((preset as Record<string, unknown> | null)?.flash_json ?? "");
+        if (!json.trim()) return;
+        xunleiFlashJSON.value = json;
+        if (!xunleiFlashJSONInput.value.trim()) xunleiFlashJSONInput.value = json;
+      })
+      .catch(() => {
+        // 读取失败时保持空，用户可重新粘贴。
+      });
+  }
+  // #endregion buei:xunlei-share-flash
   // #region buei:ingest-update
   applyFavoriteUpdateSchedule(link.update_weekday, link.update_hour, link.update_minute);
   // #endregion buei:ingest-update
@@ -2745,45 +2719,36 @@ async function submitFavorite() {
 
     // #region buei:xunlei-share-flash
     if (targetProvider === "xunlei") {
-      const cred = parseXunleiCredentialInput(xunleiCredentialInput.value) ?? loadXunleiCredential();
-      if (!cred) {
-        // 凭证非必填：没有凭证时只保存收藏，等解析时再补。
-        await bueiXunleiApi.save({ url: link });
-        await loadSavedLinks();
-        favoriteDialogOpen.value = false;
-        toast.success("已收藏迅雷分享，打开时再填凭证");
+      // 秒传 JSON 非必填：有就保存并立刻解析出文件列表，没有就只保存收藏。
+      const jsonText = xunleiFlashJSONInput.value.trim();
+      const editingId = xunleiPendingFavorite.value?.id || favoriteEditing.value?.id || 0;
+      const saved = await bueiXunleiApi.save({ url: link, saved_link_id: editingId });
+      const favoriteId = Number(saved.saved_link_id || 0) || editingId;
+      xunleiPendingFavorite.value = null;
+      xunleiFlashJSONInput.value = "";
+      await loadSavedLinks();
+      const link_ = savedLinks.value.find((item) => item.id === favoriteId);
+      favoriteEditing.value = null;
+      favoriteDialogOpen.value = false;
+      if (!favoriteId) {
+        toast.error("保存迅雷收藏失败");
         return;
       }
-      const pendingFavorite = xunleiPendingFavorite.value;
-      const res = await bueiXunleiApi.parse({
-        url: link,
-        captcha_token: cred.captcha_token,
-        device_id: cred.device_id,
-        saved_link_id: pendingFavorite?.id || favoriteEditing.value?.id || 0,
-      });
-      xunleiPendingFavorite.value = null;
-      saveXunleiCredential(cred.captcha_token, cred.device_id);
-      xunleiCredentialInput.value = "";
-      const pwdMatch = /[?&#]pwd=([A-Za-z0-9]+)/i.exec(link);
-      const syntheticLink: GuangyaShareSavedLink = {
-        id: res.saved_link_id || 0,
-        share_id: `xunlei:${res.share_id || ""}`,
-        url: link,
-        password: pwdMatch ? pwdMatch[1] : "",
-        title: "",
-        owner: "",
-        created_at: "",
-        updated_at: "",
-        last_used_at: "",
-      };
-      await loadSavedLinks();
-      const saved = savedLinks.value.find((item) => item.id === res.saved_link_id);
-      applyParsedXunlei(res, saved ?? syntheticLink);
-      activeFavoriteKey.value = res.saved_link_id ? `g:${res.saved_link_id}` : null;
-      favoriteDialogOpen.value = false;
-      favoriteEditing.value = null;
-      void loadSavedLinks();
-      toast.success("迅雷分享收藏已更新");
+      if (!link_) {
+        toast.success("已收藏迅雷分享");
+        return;
+      }
+      if (!jsonText) {
+        xunleiFlashJSON.value = "";
+        openXunleiFavoriteWithoutJSON(link_, "该收藏还没有秒传 JSON，点「填写 JSON」粘贴后再浏览文件");
+        toast.success("已收藏迅雷分享");
+        return;
+      }
+      xunleiFlashJSON.value = jsonText;
+      await bueiXunleiApi.savePresetJSON({ favorite_id: favoriteId, flash_json: jsonText });
+      activeFavoriteKey.value = `g:${favoriteId}`;
+      await parseXunleiFavorite(link_);
+      toast.success("迅雷分享收藏已保存");
       return;
     }
 
@@ -3049,7 +3014,7 @@ function onCheckCellClick(item: GuangyaShareItem, event: MouseEvent) {
 
 async function refreshCurrentFolder() {
   // #region buei:xunlei-share-flash
-  // 迅雷分享是扁平列表：刷新 = 用缓存凭证重新解析一次分享。
+  // 迅雷收藏是扁平文件列表：刷新 = 重新解析收藏里保存的秒传 JSON。
   if (provider.value === "xunlei") {
     anchorIndex.value = -1;
     const link = savedLinks.value.find((item) => item.id === Number(activeFavoriteKey.value?.slice(2)));
@@ -4359,11 +4324,11 @@ onBeforeUnmount(() => {
             <small>目录较多时可能需要几十秒，请稍候</small>
           </div>
 
-          <div v-else-if="xunleiCredentialBlocked" class="gys__empty">
+          <div v-else-if="xunleiJSONBlocked" class="gys__empty">
             <SvgIcon name="triangle-exclamation" :size="36" />
-            <p>{{ xunleiCredentialError }}</p>
-            <small>粘贴新的「凭证」后即可浏览文件并入库</small>
-            <AppButton size="sm" variant="secondary" @click="editXunleiCredential">填写凭证</AppButton>
+            <p>{{ xunleiFlashJSONError }}</p>
+            <small>在收藏里粘贴迅雷脚本导出的秒传 JSON 后即可浏览文件并入库</small>
+            <AppButton size="sm" variant="secondary" @click="editXunleiFlashJSON">填写 JSON</AppButton>
           </div>
 
           <div v-else-if="!hasSource" class="gys__empty">
@@ -5107,20 +5072,19 @@ onBeforeUnmount(() => {
       <!-- #region buei:xunlei-share-flash -->
       <div v-if="favoriteIsXunlei" class="gys__editor-provider">
         <span class="gys__provider">迅雷</span>
-        <span>解析迅雷分享并秒传到光鸭，无需登录迅雷</span>
+        <span>按秒传 JSON 直接把文件秒传到光鸭，无需登录迅雷</span>
       </div>
 
       <label v-if="favoriteIsXunlei" class="gys__editor-field">
-        <span>凭证</span>
+        <span>秒传 JSON</span>
         <textarea
-          v-model="xunleiCredentialInput"
+          v-model="xunleiFlashJSONInput"
           class="gys__credential"
-          rows="3"
+          rows="5"
           :disabled="favoriteSaving"
-          placeholder='{"captcha_token":"ck0.…","device_id":"8aea50ca…"}'
+          placeholder='粘贴浏览器脚本导出的 JSON：{"files":[{"path":"/…mp4","gcid":"…","size":"…"}],"shareId":"…"}'
         />
-        <small v-if="xunleiCredential">已缓存可用，留空则复用缓存</small>
-        <small v-else>可留空先收藏，解析时再填：F12 复制迅雷请求的 x-captcha-token 与 x-device-id</small>
+        <small>可留空先收藏，之后在收藏里补填</small>
       </label>
       <!-- #endregion buei:xunlei-share-flash -->
 

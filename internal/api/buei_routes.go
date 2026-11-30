@@ -84,6 +84,7 @@ func (h *Handler) registerBueiRoutes(r chi.Router) {
 		r.Post("/parse", h.bueiXunleiParse)
 		r.Post("/saved", h.bueiXunleiSave)
 		r.Post("/discard", h.bueiXunleiDiscard)
+		r.Put("/preset-json", h.bueiXunleiPresetJSON)
 		r.Get("/preset", h.bueiXunleiPresetGet)
 		r.Put("/preset", h.bueiXunleiPresetSave)
 		r.Post("/transfer", h.bueiXunleiTransfer)

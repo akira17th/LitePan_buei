@@ -30,6 +30,8 @@ type XunleiPreset struct {
 	EmbyMode      string         `json:"emby_mode"`
 	EmbyLibraryID string         `json:"emby_library_id"`
 	RenameReplace *RenameReplace `json:"rename_replace,omitempty"`
+	// FlashJSON 是收藏保存的迅雷秒传 JSON（浏览器脚本导出），打开收藏时据此渲染文件列表。
+	FlashJSON string `json:"flash_json,omitempty"`
 }
 
 func xunleiPresetKey(favoriteID int64) string {

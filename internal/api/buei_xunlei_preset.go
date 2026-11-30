@@ -48,6 +48,7 @@ func (h *Handler) bueiXunleiPresetSave(w http.ResponseWriter, r *http.Request) {
 		EmbyMode      string                           `json:"emby_mode"`
 		EmbyLibraryID string                           `json:"emby_library_id"`
 		RenameReplace *bueiQuarkIngestRenameReplaceDTO `json:"rename_replace"`
+		FlashJSON     string                           `json:"flash_json"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeErr(w, err)
@@ -82,6 +83,7 @@ func (h *Handler) bueiXunleiPresetSave(w http.ResponseWriter, r *http.Request) {
 		EmbyMode:      in.EmbyMode,
 		EmbyLibraryID: in.EmbyLibraryID,
 		RenameReplace: renameReplace,
+		FlashJSON:     in.FlashJSON,
 	})
 	if err != nil {
 		writeErr(w, err)
@@ -92,7 +94,40 @@ func (h *Handler) bueiXunleiPresetSave(w http.ResponseWriter, r *http.Request) {
 	if h.buei.GuangyaShare != nil && in.FavoriteID > 0 && in.Title != "" {
 		_ = h.buei.GuangyaShare.RenameXunleiFavoriteTitle(r.Context(), in.FavoriteID, in.Title)
 	}
-	// #endregion buei:xunlei-share-flash
+	writeOK(w, map[string]any{"saved": true})
+}
+
+// bueiXunleiPresetJSON 只更新收藏的秒传 JSON，保留已有保存位置 / 重命名 / 联动动作。
+func (h *Handler) bueiXunleiPresetJSON(w http.ResponseWriter, r *http.Request) {
+	if !ensureServiceReady(w, h.buei.QuarkIngest != nil) {
+		return
+	}
+	var in struct {
+		FavoriteID int64  `json:"favorite_id"`
+		FlashJSON  string `json:"flash_json"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeErr(w, err)
+		return
+	}
+	if in.FavoriteID <= 0 {
+		writeErr(w, domain.Errorf(domain.CodeValidation, "缺少收藏 ID"))
+		return
+	}
+	preset, err := h.buei.QuarkIngest.LoadXunleiPreset(r.Context(), in.FavoriteID)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	next := quarkingest.XunleiPreset{Season: 1, IsSeries: true, AutoStrm: true, AutoScrape: true, RefreshEmby: true}
+	if preset != nil {
+		next = *preset
+	}
+	next.FlashJSON = in.FlashJSON
+	if err := h.buei.QuarkIngest.SaveXunleiPreset(r.Context(), in.FavoriteID, next); err != nil {
+		writeErr(w, err)
+		return
+	}
 	writeOK(w, map[string]any{"saved": true})
 }
 
