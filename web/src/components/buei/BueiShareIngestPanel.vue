@@ -1197,6 +1197,11 @@ function joinPath(base: string, segments: string[]) {
 }
 
 const sanitizedFolderTitle = computed(() => sanitizeFolderName(folderTitle.value));
+// #region buei:xunlei-share-flash
+const xunleiCredentialBlocked = computed(
+  () => provider.value === "xunlei" && !!xunleiCredentialError.value && !xunleiFiles.value.length,
+);
+// #endregion buei:xunlei-share-flash
 const seasonNumber = computed(() => clampSeason(season.value));
 
 function stripTmdbTags(value: string) {
@@ -1986,9 +1991,8 @@ function resetQuarkSource() {
 
 // #region buei:xunlei-share-flash
 // 解析迅雷收藏：优先用缓存凭证，没有或过期时提示粘贴。
-// 凭证失效：提示 + 打开该收藏的编辑弹窗补粘凭证（不会新建收藏）。
+// 凭证失效：打开收藏的编辑弹窗补粘凭证（不会新建收藏）。
 function promptXunleiCredential(link: GuangyaShareSavedLink, message: string) {
-  toast.error(message);
   xunleiCredentialError.value = message;
   xunleiPendingFavorite.value = link;
   favoriteEditing.value = {
@@ -2008,10 +2012,26 @@ function promptXunleiCredential(link: GuangyaShareSavedLink, message: string) {
   favoriteDialogOpen.value = true;
 }
 
+// 没有可用凭证时照常打开收藏：左侧表格给出提示，右侧保存位置 / 重命名 / 联动动作正常显示。
+function openXunleiFavoriteWithoutCredential(link: GuangyaShareSavedLink, message: string) {
+  xunleiPendingFavorite.value = link;
+  applyParsedXunlei(
+    { saved_link_id: link.id, share_id: link.share_id, files: [], transferred_files: [] } as unknown as XunleiParseResult,
+    link,
+  );
+  xunleiCredentialError.value = message;
+}
+
+function editXunleiCredential() {
+  const link = savedLinks.value.find((item) => item.id === Number(activeFavoriteKey.value?.slice(2)));
+  if (!link) return;
+  promptXunleiCredential(link, xunleiCredentialError.value || "迅雷凭证已过期，请重新粘贴");
+}
+
 async function parseXunleiFavorite(link: GuangyaShareSavedLink, credential?: { captcha_token: string; device_id: string }) {
   const cred = credential ?? loadXunleiCredential();
   if (!cred) {
-    promptXunleiCredential(link, "迅雷凭证已过期，请重新粘贴");
+    openXunleiFavoriteWithoutCredential(link, "迅雷凭证已过期或未填写，请在收藏里粘贴新的凭证");
     return;
   }
   parsing.value = true;
@@ -2038,7 +2058,7 @@ async function parseXunleiFavorite(link: GuangyaShareSavedLink, credential?: { c
         // 忽略。
       }
       xunleiCredential.value = null;
-      promptXunleiCredential(link, message);
+      openXunleiFavoriteWithoutCredential(link, message);
     }
   } finally {
     parsing.value = false;
@@ -2051,6 +2071,7 @@ function applyParsedXunlei(res: XunleiParseResult, link?: GuangyaShareSavedLink)
   activeQuarkFavorite.value = null;
   quarkSourceItems.value = [];
   quarkSourceError.value = "";
+  xunleiCredentialError.value = "";
   xunleiFiles.value = res.files || [];
   if (res.saved_link_id) activeFavoriteKey.value = `g:${res.saved_link_id}`;
   const items: GuangyaShareItem[] = xunleiFiles.value.map((file, index) => ({
@@ -2398,8 +2419,28 @@ async function refreshQuarkFavoriteFiles() {
   }
 }
 
+// 删除按钮从收藏行移到编辑弹窗（弹窗内删除后直接关闭）。
+async function deleteFavoriteFromEditor() {
+  const editing = favoriteEditing.value;
+  if (!editing) return;
+  const favorite =
+    unifiedFavorites.value.find((item) => item.key === editing.key) ??
+    ({
+      key: editing.key,
+      provider: editing.provider === "quark" ? "quark" : editing.provider === "xunlei" ? "xunlei" : "guangya",
+      id: editing.id,
+      title: editing.title,
+      subtitle: editing.subtitle,
+      link: editing.link,
+      createdAt: editing.createdAt,
+      accountName: editing.accountName,
+    } as UnifiedFavorite);
+  const removed = await removeFavorite(favorite);
+  if (removed) favoriteDialogOpen.value = false;
+}
+
 async function removeFavorite(favorite: UnifiedFavorite) {
-  if (interactionBusy.value) return;
+  if (interactionBusy.value) return false;
   const isQuark = favorite.provider === "quark";
   const ok = await confirm({
     title: isQuark ? "删除收藏和文件夹？" : "取消收藏？",
@@ -2410,11 +2451,11 @@ async function removeFavorite(favorite: UnifiedFavorite) {
     cancelText: "保留",
     danger: true,
   }).catch(() => false);
-  if (!ok) return;
+  if (!ok) return false;
   try {
     if (isQuark) {
       const quarkFavorite = quarkFavorites.value.find((item) => item.id === favorite.id);
-      if (!quarkFavorite) return;
+      if (!quarkFavorite) return false;
       await bueiQuarkIngestApi.deleteFavorite(quarkFavorite.id, quarkFavorite.account_id);
       quarkFavorites.value = quarkFavorites.value.filter((item) => item.id !== favorite.id);
       if (activeFavoriteKey.value === favorite.key) {
@@ -2424,7 +2465,7 @@ async function removeFavorite(favorite: UnifiedFavorite) {
         quarkSourceError.value = "";
       }
       toast.success("收藏及文件夹已删除");
-      return;
+      return true;
     }
     await bueiGuangyaShareApi.deleteSaved(favorite.id);
     savedLinks.value = savedLinks.value.filter((item) => item.id !== favorite.id);
@@ -2433,8 +2474,10 @@ async function removeFavorite(favorite: UnifiedFavorite) {
       resetParse();
     }
     toast.success("已取消收藏");
+    return true;
   } catch (error) {
     toast.error(getApiErrorMessage(error, isQuark ? "删除收藏失败" : "取消收藏失败"));
+    return false;
   }
 }
 
@@ -4125,7 +4168,13 @@ onBeforeUnmount(() => {
                         <span class="gys__saved-title">{{ favorite.title }}</span>
                         <span class="gys__saved-sub">
                           <span class="gys__provider" :class="`is-${favorite.provider}`">
-                            {{ favorite.provider === "quark" ? "夸克" : "光鸭" }}
+                            {{
+                              favorite.provider === "quark"
+                                ? "夸克"
+                                : favorite.provider === "xunlei"
+                                  ? "迅雷"
+                                  : "光鸭"
+                            }}
                           </span>
                           {{ favorite.subtitle }}
                         </span>
@@ -4140,15 +4189,6 @@ onBeforeUnmount(() => {
                         @click.stop="openEditFavorite(favorite)"
                       >
                         <SvgIcon name="hand-edit" :size="12" />
-                      </button>
-                      <button
-                        type="button"
-                        class="gys__saved-del"
-                        :title="favorite.provider === 'quark' ? '删除收藏及文件夹' : '取消收藏'"
-                        :disabled="interactionBusy"
-                        @click.stop="removeFavorite(favorite)"
-                      >
-                        <SvgIcon name="trash" :size="13" />
                       </button>
                     </div>
                   </div>
@@ -4317,6 +4357,13 @@ onBeforeUnmount(() => {
             <p>{{ isMagnetLink(url) ? "正在让光鸭离线解析磁力… 可能需要 1–2 分钟" : "正在解析分享内容…" }}</p>
             <!-- #endregion buei:guangya magnet ingest -->
             <small>目录较多时可能需要几十秒，请稍候</small>
+          </div>
+
+          <div v-else-if="xunleiCredentialBlocked" class="gys__empty">
+            <SvgIcon name="triangle-exclamation" :size="36" />
+            <p>{{ xunleiCredentialError }}</p>
+            <small>粘贴新的「凭证」后即可浏览文件并入库</small>
+            <AppButton size="sm" variant="secondary" @click="editXunleiCredential">填写凭证</AppButton>
           </div>
 
           <div v-else-if="!hasSource" class="gys__empty">
@@ -5195,6 +5242,15 @@ onBeforeUnmount(() => {
       <p v-if="favoriteError" class="gys__editor-error">{{ favoriteError }}</p>
     </div>
     <template #footer>
+      <button
+        v-if="favoriteEditing"
+        type="button"
+        class="gys__editor-del"
+        :disabled="favoriteSaving || interactionBusy"
+        @click="deleteFavoriteFromEditor"
+      >
+        删除
+      </button>
       <AppButton variant="ghost" :disabled="favoriteSaving" @click="closeFavoriteDialog">取消</AppButton>
       <AppButton
         variant="primary"
@@ -6746,24 +6802,6 @@ onBeforeUnmount(() => {
   font-size: 10px;
 }
 
-.gys__saved-del {
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  flex: 0 0 auto;
-  border: none;
-  border-radius: var(--radius-xs);
-  background: transparent;
-  color: var(--text-muted);
-  cursor: pointer;
-}
-
-.gys__saved-del:hover {
-  background: color-mix(in srgb, var(--danger) 10%, var(--surface));
-  color: var(--danger);
-}
-
 .gys__empty {
   flex: 1;
   display: flex;
@@ -6988,10 +7026,37 @@ onBeforeUnmount(() => {
   /* #endregion buei:guangya magnet ingest */
 }
 
+.gys__editor-del {
+  margin-right: auto;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--danger);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.gys__editor-del:hover {
+  color: color-mix(in srgb, var(--danger) 78%, var(--text));
+}
+
+.gys__editor-del:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .gys__provider.is-quark {
   background: color-mix(in srgb, var(--success, #1a9f5b) 12%, var(--surface-sunken));
   color: var(--success, #1a9f5b);
 }
+
+/* #region buei:xunlei-share-flash */
+.gys__provider.is-xunlei {
+  background: color-mix(in srgb, #3b82f6 12%, var(--surface-sunken));
+  color: #3b82f6;
+}
+/* #endregion buei:xunlei-share-flash */
 
 .gys__panel-head .gys__icon-btn {
   margin-left: 0;
