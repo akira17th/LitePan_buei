@@ -136,10 +136,10 @@ export PATH="$GOROOT/bin:$PATH"
 export GOPATH="$PWD/.tools/gopath"
 export GOMODCACHE="$GOPATH/pkg/mod"
 export GOCACHE="$PWD/.tools/gocache"
-export GOTOOLCHAIN=local   # go.mod / Dockerfile 都要求固定 1.26.x
+export GOTOOLCHAIN=auto   # go.mod 已升到 1.27.4，本地 .tools/go 版本不够时自动下载工具链
 ```
 
-如果 `.tools/` 不存在，可安装 Go 1.26.x（`go.mod` 为 `go 1.26.6`）；若要用 `./run.sh`，需要让 `.tools/go` 指向可用的 Go 发行版，或按脚本内容调整路径。
+如果 `.tools/` 不存在，可安装 Go 1.27.x（`go.mod` 为 `go 1.27.4`）；若要用 `./run.sh`，需要让 `.tools/go` 指向可用的 Go 发行版，或按脚本内容调整路径（脚本用 `GOTOOLCHAIN=auto`，本地版本偏旧时会自动下载）。
 
 ### 2.2 后端
 
@@ -258,7 +258,7 @@ Dockerfile 会在构建阶段执行 `npm run type-check && npm run build`，然�
 
 ### 4.1 技术栈
 
-- 后端：Go 1.26、`chi` v5、`modernc.org/sqlite`（纯 Go SQLite）、`go-fuse` v2、`anacrolix/torrent`（内置 Magnet）。
+- 后端：Go 1.27、`chi` v5、`modernc.org/sqlite`（纯 Go SQLite）、`go-fuse` v2、`anacrolix/torrent`（内置 Magnet）。
 - 前端：Vue 3 + TypeScript（strict）+ Vite 8 + Pinia 4 + vue-router 5。
 - 内嵌：前端构建产物写入 `internal/api/web/`，由 `//go:embed web` 打进单二进制。
 - 存储：SQLite WAL，单写连接 + 多读连接；迁移 SQL 内嵌。
@@ -364,7 +364,8 @@ HTTP
 - 迁移文件在 `internal/store/migrations/NNNN_name.sql`，按版本号顺序执行，记录在 `schema_migrations`。
 - 迁移 SQL 按分号拆分执行，**字符串字面量里不要出现分号**。
 - 已执行的迁移绝不能修改或改编号；只能新增后续迁移。
-- 当前最新迁移为 `0045_buei_ingest_update_schedule.sql`（影视入库收藏的更新时间 `update_weekday` / `update_hour` / `update_minute`，光鸭与夸克两张收藏表各一份）；buei 新迁移从 `0046` 起。
+- 当前最新迁移为 `0047_strm_directory_ancestors.sql`（上游 0.5.8 的 `strm_remote_dir_cache.ancestor_ids`）；buei 新迁移从 `0048` 起。
+- 注意：上游 0.5.8 新增的 `0023_auth_denied_attempts.sql` / `0024_strm_directory_ancestors.sql` 与 buei 已发布的 `0023_buei_guangya_share_links.sql` / `0024_buei_guangya_share_destination.sql` 撞号，合并时已改名为 `0046_auth_denied_attempts.sql` / `0047_strm_directory_ancestors.sql`；迁移只按版本号记录，撞号会导致老库跳过执行、新库主键冲突。以后合并上游再遇到撞号，同样把上游新迁移改到 buei 末尾编号。
 - 说明：`0033_buei_guangya_share_provider.sql`（夸克分享 provider）已随功能回撤删除，但部分已有数据库仍记录该版本；恢复夸克功能时沿用原文件即可，新迁移不要复用 0033。
 
 ### 4.8 全局设置

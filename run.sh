@@ -9,7 +9,9 @@ export PATH="$GOROOT/bin:$PATH"
 export GOPATH="$PROJECT_DIR/.tools/gopath"
 export GOMODCACHE="$GOPATH/pkg/mod"
 export GOCACHE="$PROJECT_DIR/.tools/gocache"
-export GOTOOLCHAIN=local
+# go.mod 已跟随上游升到 1.27.4，本地 .tools/go 可能是旧版本，交给 go 自动下载对应工具链
+# （工具链会缓存在 .tools/gopath/pkg/mod/golang.org/toolchain，首次需要联网）
+export GOTOOLCHAIN=auto
 export LITEPAN_CORS_ORIGINS="http://10.0.0.5:5173,http://10.0.0.5:5211"
 # 本地开发：不启动 buei 定时后台任务（豆瓣评分每日 08:00 查询等）
 export LITEPAN_DEV=1

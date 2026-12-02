@@ -70,7 +70,7 @@ func (s *Service) DownloadToFile(
 				return 0, domain.Wrap(domain.CodeInternal, truncErr)
 			}
 			writer := &countingWriter{dst: file, total: total, onProgress: onProgress}
-			if fallbackErr := s.CopyOriginalFull(ctx, writer, accountID, fileID, res); fallbackErr != nil {
+			if _, fallbackErr := s.CopyOriginalFull(ctx, writer, accountID, fileID, res); fallbackErr != nil {
 				_ = file.Close()
 				_ = os.Remove(destPath)
 				return writer.written, fallbackErr
@@ -103,7 +103,7 @@ func (s *Service) DownloadToFile(
 
 	// 未知文件大小：只能单请求下载。
 	writer := &countingWriter{dst: file, total: total, onProgress: onProgress}
-	if err := s.CopyOriginalFull(ctx, writer, accountID, fileID, res); err != nil {
+	if _, err := s.CopyOriginalFull(ctx, writer, accountID, fileID, res); err != nil {
 		_ = file.Close()
 		_ = os.Remove(destPath)
 		return writer.written, err
