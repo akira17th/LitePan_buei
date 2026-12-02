@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -55,6 +56,22 @@ type shareEntry struct {
 type shareListData struct {
 	List  []shareEntry `json:"list"`
 	Total int          `json:"total"`
+	// 服务端是游标分页：忽略 page 参数，必须回传上一页的 cursor 才继续翻页。
+	Cursor  cursorValue `json:"cursor"`
+	HasMore bool        `json:"hasMore"`
+}
+
+// cursorValue 兼容服务端把 cursor 返回成数字或字符串两种情况。
+type cursorValue string
+
+func (c *cursorValue) UnmarshalJSON(raw []byte) error {
+	text := strings.TrimSpace(strings.Trim(strings.TrimSpace(string(raw)), `"`))
+	if text == "" || text == "null" {
+		*c = ""
+		return nil
+	}
+	*c = cursorValue(text)
+	return nil
 }
 
 type shareClient struct {
@@ -104,31 +121,48 @@ func (c *shareClient) shareAccessToken(ctx context.Context, shareID, password st
 	return token, nil
 }
 
-// listShareFiles 拉取分享内某个目录的全部文件（自动翻页）。
+// listShareFiles 拉取分享内某个目录的全部文件。
+// 光鸭分享列表是游标分页：page 参数不起作用，必须用上一页返回的 cursor 才能翻页，
+// 否则每页都会拿到同样的前 N 条（表现为浏览表格里大量重复文件）。
 func (c *shareClient) listShareFiles(ctx context.Context, accessToken, parentID string) ([]shareEntry, error) {
 	var all []shareEntry
+	seen := make(map[string]struct{})
+	cursor := ""
 	for page := 0; page < maxSharePagesPerDir; page++ {
-		var data shareListData
-		if err := c.post(ctx, pathShareFileList, map[string]any{
+		body := map[string]any{
 			"accessToken": accessToken,
 			"parentId":    parentID,
-			"page":        page,
 			"pageSize":    sharePageSize,
 			"orderBy":     0, // 按文件名，保证分页稳定
 			"sortType":    0,
-		}, &data); err != nil {
+		}
+		if cursor != "" {
+			// 服务端要求 cursor 是 int32：数字型游标必须按数字回传，否则 400。
+			if n, convErr := strconv.Atoi(cursor); convErr == nil {
+				body["cursor"] = n
+			} else {
+				body["cursor"] = cursor
+			}
+		}
+		var data shareListData
+		if err := c.post(ctx, pathShareFileList, body, &data); err != nil {
 			return nil, err
 		}
 		if len(data.List) == 0 {
 			return all, nil
 		}
-		all = append(all, data.List...)
-		if data.Total > 0 && len(all) >= data.Total {
+		for _, entry := range data.List {
+			if _, ok := seen[entry.FileID]; ok {
+				continue
+			}
+			seen[entry.FileID] = struct{}{}
+			all = append(all, entry)
+		}
+		next := string(data.Cursor)
+		if !data.HasMore || next == "" || next == cursor {
 			return all, nil
 		}
-		if len(data.List) < sharePageSize {
-			return all, nil
-		}
+		cursor = next
 	}
 	return all, nil
 }
