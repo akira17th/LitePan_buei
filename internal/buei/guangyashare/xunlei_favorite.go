@@ -30,8 +30,32 @@ func (s *Service) EnsureXunleiFavorite(ctx context.Context, savedID int64, share
 	storeID := XunleiShareIDPrefix + shareID
 	if savedID > 0 {
 		if existing, err := s.links.Get(ctx, savedID); err == nil && existing != nil {
-			_ = s.links.Touch(ctx, existing.ID)
-			return existing, nil
+			// 编辑收藏时链接可能被改过：同步分享 ID / 链接与提取码，保留其它预设。
+			nextURL := strings.TrimSpace(rawURL)
+			if nextURL == "" {
+				nextURL = existing.URL
+			}
+			if strings.TrimSpace(passCode) == "" {
+				passCode = existing.Password
+			}
+			if existing.ShareID == storeID && strings.TrimSpace(existing.URL) == nextURL &&
+				strings.TrimSpace(existing.Password) == strings.TrimSpace(passCode) {
+				_ = s.links.Touch(ctx, existing.ID)
+				return existing, nil
+			}
+			shareChanged := existing.ShareID != storeID
+			updated, uerr := s.links.UpdateIdentity(ctx, existing.ID, storeID, nextURL, strings.TrimSpace(passCode), existing.Title, existing.Owner, true)
+			if uerr != nil {
+				s.logger().Warn("更新迅雷分享收藏失败", "link_id", savedID, "error", uerr)
+				return nil, uerr
+			}
+			if shareChanged && s.transfers != nil {
+				// 换了分享：旧的入库 / 丢弃记录不再适用。
+				if derr := s.transfers.DeleteByLink(ctx, existing.ID); derr != nil {
+					s.logger().Warn("清理迅雷收藏入库历史失败", "link_id", existing.ID, "error", derr)
+				}
+			}
+			return updated, nil
 		}
 	}
 	now := time.Now().UTC()
