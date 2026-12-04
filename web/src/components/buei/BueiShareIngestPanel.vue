@@ -926,7 +926,9 @@ function toggleSelect(item: GuangyaShareItem, event?: MouseEvent, fromCheckbox =
 
 const kindCounts = computed(() => {
   const counts: Record<string, number> = {};
+  // 搜索时跟随可见列表统计，避免关键词过滤后数量还是整目录的。
   for (const item of sourceItems.value) {
+    if (keyword.value.trim() && !item.name.toLowerCase().includes(keyword.value.trim().toLowerCase())) continue;
     if (item.is_dir || isProcessed(item)) continue;
     if (QUICK_FILE_KINDS.has(item.kind)) counts[item.kind] = (counts[item.kind] ?? 0) + 1;
     else counts.other = (counts.other ?? 0) + 1;
@@ -939,9 +941,14 @@ function quickSelect(kind: GuangyaShareKind) {
     toast.info("当前目录已包含在所选文件夹中");
     return;
   }
-  const candidates = sourceItems.value.filter((item) => !isProcessed(item) && isQuickKind(item, kind));
+  // 搜索时只在搜索结果里批量勾选。
+  const candidates = filteredItems.value.filter((item) => !isProcessed(item) && isQuickKind(item, kind));
   if (!candidates.length) {
-    toast.info(`当前目录没有${kindLabels[kind]}文件`);
+    toast.info(
+      keyword.value.trim()
+        ? `搜索结果里没有${kindLabels[kind]}文件`
+        : `当前目录没有${kindLabels[kind]}文件`,
+    );
     return;
   }
   const remove = isAllSelected(candidates);
@@ -961,7 +968,8 @@ function quickSelect(kind: GuangyaShareKind) {
 
 function selectAllCurrent() {
   if (ancestorSelected.value) return;
-  const list = sourceItems.value;
+  // 全选作用于当前可见列表（搜索中即搜索结果），不是整个目录。
+  const list = selectableCurrentItems.value;
   if (!list.length) return;
   const remove = isAllSelected(list);
   const nextIds = new Set(selectedIds.value);
@@ -1042,9 +1050,10 @@ const selectedItems = computed(() => [...selectedMap.value.values()]);
 const selectedFiles = computed(() => selectedItems.value.filter((item) => !item.is_dir));
 const selectedFileCount = computed(() => selectedFiles.value.length);
 
-// 表头复选框：只统计当前目录里可批量选择的文件（文件夹不可选中，已入库文件需单独勾选）。
+// 表头复选框：只统计「当前可见列表」里可批量选择的文件（文件夹不可选中，已入库文件需单独勾选）。
+// 用 sortedItems（已按关键词过滤 + 排序）而不是 sourceItems，搜索后全选只选搜索结果。
 const selectableCurrentItems = computed(() =>
-  sourceItems.value.filter((item) => !item.is_dir && !isProcessed(item)),
+  sortedItems.value.filter((item) => !item.is_dir && !isProcessed(item)),
 );
 const allCurrentSelected = computed(
   () =>
@@ -4247,7 +4256,11 @@ onBeforeUnmount(() => {
               <input v-model="keyword" type="text" placeholder="搜索当前目录" />
             </div>
             <span class="gys__folder-count">
-              {{ sourceLoading ? "加载中…" : `${sourceItems.length} 项` }}
+              <template v-if="sourceLoading">加载中…</template>
+              <template v-else-if="keyword.trim()">
+                {{ sortedItems.length }} / {{ sourceItems.length }} 项
+              </template>
+              <template v-else>{{ sourceItems.length }} 项</template>
             </span>
             <button
               type="button"
@@ -4360,7 +4373,15 @@ onBeforeUnmount(() => {
                       role="checkbox"
                       :aria-checked="allCurrentSelected ? 'true' : someCurrentSelected ? 'mixed' : 'false'"
                       :disabled="!selectableCurrentItems.length"
-                      :title="allCurrentSelected ? '取消全选当前目录' : '全选当前目录'"
+                      :title="
+                        keyword.trim()
+                          ? allCurrentSelected
+                            ? '取消全选搜索结果'
+                            : '全选搜索结果'
+                          : allCurrentSelected
+                            ? '取消全选当前目录'
+                            : '全选当前目录'
+                      "
                       @click="selectAllCurrent"
                     >
                       <SvgIcon v-if="allCurrentSelected" name="check" :size="10" />
