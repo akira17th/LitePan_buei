@@ -427,7 +427,7 @@ HTTP
 | 跨盘传输 | `internal/crosstransfer`、`internal/api/cross_transfer_admin.go` | 跨盘秒传/普传、扫描、探测、执行 |
 | 离线下载 | `internal/offlinedownload`、`internal/api/offline_download.go` | 网盘离线任务 + 内置 HTTP/Magnet 下载器 |
 | STRM | `internal/strm`、`internal/strmdelete` | 扫描、生成 `.strm`、元数据同步、签名 URL、删除工具 |
-| STRM 刮削 | `internal/strmscrape` | TMDB 匹配、nfo/海报/fanart/分集图写入、失败重试 |
+| STRM 刮削 | `internal/strmscrape` | TMDB 匹配、nfo/海报/fanart/分集图写入、失败重试；同一部影片有多个版本（同目录多个 `.strm`）时每个 `.strm` 各写一份同名 NFO（内容相同，分集同理），缺任意一份都算根元数据未齐、下次刮削补齐 |
 | 目录整理 | `internal/mediaorganize`（`planner`/`recognition`/`executor`/`tmdb`/`rules`） | TMDB 识别、分组、计划预览、冲突处理、执行归档 |
 | AI / 分类整理 | `internal/aiorganize`、`internal/classifyorganize` | AI 识别、分类规则 |
 | 海报提取 | `internal/coverextract` | 视频抽帧、拼图、封面样式 |

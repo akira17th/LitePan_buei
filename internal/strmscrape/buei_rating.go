@@ -72,11 +72,18 @@ func (s *Service) UpdateItemRatings(ctx context.Context, strmTaskID int64, ratin
 			continue
 		}
 		mediaType := resolveWorkMediaType(g)
-		nfo, _ := workMetaPaths(g, mediaType)
-		if _, err := patchNFOCommunity(nfo, nfoCommunity{Rating: r.Rating, Votes: r.Votes, DoubanID: r.DoubanID}); err != nil {
-			if s.log != nil {
-				s.log.Warn("写入 NFO 社区评分失败，已跳过", "nfo", nfo, "err", err)
+		// 多版本电影每个 .strm 各有一份 NFO，逐份写入。
+		patched := false
+		for _, nfo := range workNFOPaths(g, mediaType) {
+			if _, err := patchNFOCommunity(nfo, nfoCommunity{Rating: r.Rating, Votes: r.Votes, DoubanID: r.DoubanID}); err != nil {
+				if s.log != nil {
+					s.log.Warn("写入 NFO 社区评分失败，已跳过", "nfo", nfo, "err", err)
+				}
+				continue
 			}
+			patched = true
+		}
+		if !patched {
 			continue
 		}
 		written++

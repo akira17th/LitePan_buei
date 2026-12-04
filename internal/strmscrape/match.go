@@ -217,46 +217,49 @@ func (s *Service) writeMatchedOpts(ctx context.Context, client *tmdb.Client, g w
 	}); err != nil {
 		return 0, err
 	}
-	nfo, poster := workMetaPaths(g, mediaType)
+	_, poster := workMetaPaths(g, mediaType)
 	actors := buildNFOActors(client, info.Actors)
 	actorSkipped := false
-	// 目标 NFO 不存在或不是标准 NFO（如压制组信息文件）都重写；后者直接覆盖。
-	if nfoWriteNeeded(overwrite, nfo) {
-		// #region buei:rating —— 重写 NFO 会丢掉豆瓣评分，先取出旧值，写完再补回去
-		prevCommunity, hasPrevCommunity := readNFOCommunity(nfo)
-		// #endregion buei:rating
-		// #region buei:dates —— 完整写入时带上发行日期 / 完结日期
-		nfoRoot := "movie"
-		if mediaType == MediaTypeTV {
-			nfoRoot = "tvshow"
-		}
-		if err := writeWorkNFOWithDates(nfoRoot, nfo, info.Title, info.TMDBID, info.Plot, info.Year, mediaType, info.ReleaseDate, info.EndDate, actors); err != nil {
-			return 0, err
-		}
-		// #endregion buei:dates
-		// #region buei:rating
-		if hasPrevCommunity {
-			if _, err := patchNFOCommunity(nfo, prevCommunity); err != nil && s.log != nil {
-				s.log.Warn("STRM 刮削回写社区评分失败，已跳过", "nfo", nfo, "err", err)
+	// 每个 .strm 都要有一份同名 NFO（同一部影片的多个版本内容相同）。
+	for _, nfo := range workNFOPaths(g, mediaType) {
+		// 目标 NFO 不存在或不是标准 NFO（如压制组信息文件）都重写；后者直接覆盖。
+		if nfoWriteNeeded(overwrite, nfo) {
+			// #region buei:rating —— 重写 NFO 会丢掉豆瓣评分，先取出旧值，写完再补回去
+			prevCommunity, hasPrevCommunity := readNFOCommunity(nfo)
+			// #endregion buei:rating
+			// #region buei:dates —— 完整写入时带上发行日期 / 完结日期
+			nfoRoot := "movie"
+			if mediaType == MediaTypeTV {
+				nfoRoot = "tvshow"
 			}
-		}
-		// #endregion buei:rating
-	} else {
-		// #region buei:dates —— 仅补缺模式下只补写缺失的日期节点
-		if changed, err := patchNFODates(nfo, mediaType, info.ReleaseDate, info.EndDate); err != nil {
-			if s.log != nil {
-				s.log.Warn("STRM 刮削补写发行/完结日期失败，已跳过", "nfo", nfo, "err", err)
+			if err := writeWorkNFOWithDates(nfoRoot, nfo, info.Title, info.TMDBID, info.Plot, info.Year, mediaType, info.ReleaseDate, info.EndDate, actors); err != nil {
+				return 0, err
 			}
-		} else if changed && s.log != nil {
-			s.log.Debug("STRM 刮削已补写发行/完结日期", "nfo", nfo)
-		}
-		// #endregion buei:dates
-		if cfg.Actors {
-			// 补写演员是可选项：NFO 结构异常时只警告跳过，不能中断整部作品（否则海报/背景图/Logo 也写不成）。
-			if err := appendNFOActors(nfo, actors); err != nil {
-				actorSkipped = true
+			// #endregion buei:dates
+			// #region buei:rating
+			if hasPrevCommunity {
+				if _, err := patchNFOCommunity(nfo, prevCommunity); err != nil && s.log != nil {
+					s.log.Warn("STRM 刮削回写社区评分失败，已跳过", "nfo", nfo, "err", err)
+				}
+			}
+			// #endregion buei:rating
+		} else {
+			// #region buei:dates —— 仅补缺模式下只补写缺失的日期节点
+			if changed, err := patchNFODates(nfo, mediaType, info.ReleaseDate, info.EndDate); err != nil {
 				if s.log != nil {
-					s.log.Warn("STRM 刮削补写演员信息失败，已跳过", "nfo", nfo, "err", err)
+					s.log.Warn("STRM 刮削补写发行/完结日期失败，已跳过", "nfo", nfo, "err", err)
+				}
+			} else if changed && s.log != nil {
+				s.log.Debug("STRM 刮削已补写发行/完结日期", "nfo", nfo)
+			}
+			// #endregion buei:dates
+			if cfg.Actors {
+				// 补写演员是可选项：NFO 结构异常时只警告跳过，不能中断整部作品（否则海报/背景图/Logo 也写不成）。
+				if err := appendNFOActors(nfo, actors); err != nil {
+					actorSkipped = true
+					if s.log != nil {
+						s.log.Warn("STRM 刮削补写演员信息失败，已跳过", "nfo", nfo, "err", err)
+					}
 				}
 			}
 		}

@@ -150,12 +150,13 @@ func (s *Service) writeTVExtras(ctx context.Context, data *tvSeasonData, g workG
 	return nil
 }
 
-func indexLocalTVFiles(g workGroup, seasonDirs []seasonDir) (map[int]string, map[[2]int]string) {
+func indexLocalTVFiles(g workGroup, seasonDirs []seasonDir) (map[int]string, map[[2]int][]string) {
 	seasonPaths := make(map[int]string, len(seasonDirs))
 	for _, dir := range seasonDirs {
 		seasonPaths[dir.number] = dir.absPath
 	}
-	episodeFiles := map[[2]int]string{}
+	// 同一集可能有多个版本（多个 .strm），每个版本都要写一份同名 NFO。
+	episodeFiles := map[[2]int][]string{}
 	for _, entry := range g.entries {
 		season, episode := parseStrmSeasonEpisode(entry.absPath)
 		if season == nil {
@@ -168,9 +169,7 @@ func indexLocalTVFiles(g workGroup, seasonDirs []seasonDir) (map[int]string, map
 			continue
 		}
 		key := [2]int{*season, *episode}
-		if _, exists := episodeFiles[key]; !exists {
-			episodeFiles[key] = entry.absPath
-		}
+		episodeFiles[key] = append(episodeFiles[key], entry.absPath)
 	}
 	return seasonPaths, episodeFiles
 }
@@ -197,36 +196,38 @@ func (s *Service) writeSeasonEpisodes(
 	title string,
 	season int,
 	episodes []tmdbEpisodeDetail,
-	episodeFiles map[[2]int]string,
+	episodeFiles map[[2]int][]string,
 	overwrite bool,
 	interval time.Duration,
 ) error {
 	for _, ep := range episodes {
-		strmPath, ok := episodeFiles[[2]int{season, ep.EpisodeNumber}]
+		strmPaths, ok := episodeFiles[[2]int{season, ep.EpisodeNumber}]
 		if !ok {
 			continue
 		}
-		stem := strings.TrimSuffix(strmPath, filepath.Ext(strmPath))
-		epNFO := stem + ".nfo"
-		if overwrite || !fileExists(epNFO) {
-			tmdbEpID := ""
-			if ep.ID > 0 {
-				tmdbEpID = fmt.Sprintf("%d", ep.ID)
-			}
-			episodeTitle := ep.Name
-			if episodeTitle == "" {
-				episodeTitle = fmt.Sprintf("第 %d 集", ep.EpisodeNumber)
-			}
-			if err := writeEpisodeNFO(epNFO, episodeTitle, title, ep.Overview, ep.AirDate, tmdbEpID, season, ep.EpisodeNumber); err != nil {
-				return fmt.Errorf("写入 S%02dE%02d NFO：%w", season, ep.EpisodeNumber, err)
-			}
+		tmdbEpID := ""
+		if ep.ID > 0 {
+			tmdbEpID = fmt.Sprintf("%d", ep.ID)
 		}
-		thumb := stem + "-thumb.jpg"
-		if (overwrite || !fileExists(thumb)) && ep.StillPath != "" {
-			if _, err := s.writeOptionalArtwork(ctx, client, ep.StillPath, "w500", thumb, fmt.Sprintf("S%02dE%02d 缩略图", season, ep.EpisodeNumber)); err != nil {
-				return err
+		episodeTitle := ep.Name
+		if episodeTitle == "" {
+			episodeTitle = fmt.Sprintf("第 %d 集", ep.EpisodeNumber)
+		}
+		for _, strmPath := range strmPaths {
+			stem := strings.TrimSuffix(strmPath, filepath.Ext(strmPath))
+			epNFO := stem + ".nfo"
+			if overwrite || !fileExists(epNFO) {
+				if err := writeEpisodeNFO(epNFO, episodeTitle, title, ep.Overview, ep.AirDate, tmdbEpID, season, ep.EpisodeNumber); err != nil {
+					return fmt.Errorf("写入 S%02dE%02d NFO：%w", season, ep.EpisodeNumber, err)
+				}
 			}
-			time.Sleep(interval)
+			thumb := stem + "-thumb.jpg"
+			if (overwrite || !fileExists(thumb)) && ep.StillPath != "" {
+				if _, err := s.writeOptionalArtwork(ctx, client, ep.StillPath, "w500", thumb, fmt.Sprintf("S%02dE%02d 缩略图", season, ep.EpisodeNumber)); err != nil {
+					return err
+				}
+				time.Sleep(interval)
+			}
 		}
 	}
 	return nil

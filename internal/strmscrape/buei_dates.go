@@ -84,9 +84,19 @@ func (s *Service) backfillWorkDates(ctx context.Context, client *tmdb.Client, g 
 	if err != nil {
 		return err
 	}
-	nfo, _ := workMetaPaths(g, mediaType)
-	_, err = patchNFODates(nfo, mediaType, info.ReleaseDate, info.EndDate)
-	return err
+	// 多版本电影每个 .strm 各有一份 NFO，逐份补写。
+	var firstErr error
+	for _, nfo := range workNFOPaths(g, mediaType) {
+		if _, err := patchNFODates(nfo, mediaType, info.ReleaseDate, info.EndDate); err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			if firstErr == nil {
+				firstErr = err
+			}
+		}
+	}
+	return firstErr
 }
 
 // writeWorkNFOWithDates 写入完整 NFO，并带上发行日期 / 完结日期。

@@ -65,20 +65,65 @@ func nfoWriteNeeded(overwrite bool, nfo string) bool {
 	return overwrite || !nfoLooksStandard(nfo)
 }
 
-// workMetaPaths 返回电影或剧集的兼容元数据路径。
+// workMetaPaths 返回电影或剧集的主元数据路径（同一部影片的多个版本只返回第一份 NFO）。
 func workMetaPaths(g workGroup, mediaType string) (nfoPath, posterPath string) {
 	if mediaType == MediaTypeTV && g.flatFile == "" {
 		return filepath.Join(g.absDir, "tvshow.nfo"), filepath.Join(g.absDir, "poster.jpg")
 	}
-	stemPath := primaryStrmStem(g)
-	if stemPath == "" {
+	paths := workNFOPaths(g, mediaType)
+	if len(paths) == 0 {
 		return filepath.Join(g.absDir, "movie.nfo"), filepath.Join(g.absDir, "poster.jpg")
 	}
-	nfoPath = stemPath + ".nfo"
+	nfoPath = paths[0]
 	if g.flatFile != "" {
-		return nfoPath, stemPath + "-poster.jpg"
+		return nfoPath, primaryStrmStem(g) + "-poster.jpg"
 	}
 	return nfoPath, filepath.Join(g.absDir, "poster.jpg")
+}
+
+// workNFOPaths 返回作品要写入的 NFO 路径。
+// 剧集根目录只有一份 tvshow.nfo；电影（含同一部影片的多个版本）每个 .strm 各写一份同名 NFO，
+// 否则多版本只有其中一个 .strm 能刮出 NFO，Emby 也只认那一份。
+func workNFOPaths(g workGroup, mediaType string) []string {
+	if mediaType == MediaTypeTV && g.flatFile == "" {
+		return []string{filepath.Join(g.absDir, "tvshow.nfo")}
+	}
+	if g.flatFile != "" {
+		stem := strings.TrimSuffix(g.flatFile, filepath.Ext(g.flatFile))
+		if stem == "" {
+			return nil
+		}
+		return []string{stem + ".nfo"}
+	}
+	out := make([]string, 0, len(g.entries))
+	seen := make(map[string]struct{}, len(g.entries))
+	for _, e := range g.entries {
+		stem := strings.TrimSuffix(e.absPath, filepath.Ext(e.absPath))
+		if stem == "" {
+			continue
+		}
+		path := stem + ".nfo"
+		if _, ok := seen[path]; ok {
+			continue
+		}
+		seen[path] = struct{}{}
+		out = append(out, path)
+	}
+	if len(out) == 0 {
+		return []string{filepath.Join(g.absDir, "movie.nfo")}
+	}
+	return out
+}
+
+// workMissingNFOs 返回还没写出标准 NFO 的路径；电影多版本时每个 .strm 都要有一份。
+func workMissingNFOs(g workGroup, mediaType string) []string {
+	var out []string
+	for _, p := range workNFOPaths(g, mediaType) {
+		if !nfoLooksStandard(p) {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func primaryStrmStem(g workGroup) string {
@@ -92,12 +137,17 @@ func primaryStrmStem(g workGroup) string {
 }
 
 func workHasNFO(g workGroup, mediaType string) bool {
-	for _, p := range workNFOCandidates(g, mediaType) {
-		if nfoLooksStandard(p) {
-			return true
+	// 电影多版本要求每个 .strm 都有同名 NFO，缺一份就不算根元数据齐全。
+	paths := workNFOPaths(g, mediaType)
+	if len(paths) == 0 {
+		return false
+	}
+	for _, p := range paths {
+		if !nfoLooksStandard(p) {
+			return false
 		}
 	}
-	return false
+	return true
 }
 
 func workHasActors(g workGroup, mediaType string) bool {

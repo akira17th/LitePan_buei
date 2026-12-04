@@ -222,6 +222,10 @@ func workNeedsScrapeFromInspection(g workGroup, cfg Settings, inspected workInsp
 	if !inspected.hasNFO || !inspected.hasPoster {
 		return true
 	}
+	// 电影多版本：每个 .strm 都要有同名 NFO，缺任意一份就补刮。
+	if len(workMissingNFOs(g, mediaType)) > 0 {
+		return true
+	}
 	// 可选资源：本地缺失、且已被记为「TMDB 确实没有」时不再重复请求。
 	if cfg.Fanart && !workHasFanart(g) && !st.NoBackdrop {
 		return true
@@ -236,6 +240,9 @@ func countTVEpisodeProgress(g workGroup) (total, scraped int) {
 	if g.flatFile != "" {
 		return 0, 0
 	}
+	// 同一集可能有多个版本（多个 .strm），集数只按「季 + 集」去重统计，
+	// 已刮削集数则要求该集的每个版本都已写出 NFO。
+	allScraped := map[[2]int]bool{}
 	for _, e := range g.entries {
 		sn, en := parseStrmSeasonEpisode(e.absPath)
 		if sn == nil || en == nil {
@@ -248,9 +255,21 @@ func countTVEpisodeProgress(g workGroup) (total, scraped int) {
 		if seasonDirConflictsFilename(e.absPath, *sn) {
 			continue
 		}
-		total++
+		key := [2]int{*sn, *en}
+		done, seen := allScraped[key]
+		if !seen {
+			allScraped[key] = true
+			done = true
+		}
 		stem := strings.TrimSuffix(e.absPath, filepath.Ext(e.absPath))
-		if fileExists(stem + ".nfo") {
+		if !fileExists(stem + ".nfo") {
+			done = false
+		}
+		allScraped[key] = done
+	}
+	total = len(allScraped)
+	for _, done := range allScraped {
+		if done {
 			scraped++
 		}
 	}
