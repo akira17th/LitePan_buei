@@ -19,7 +19,7 @@ func NewQuarkIngestFavoriteRepo(db *DB) domain.QuarkIngestFavoriteRepository {
 }
 
 const quarkIngestFavoriteColumns = `id, account_id, link, folder_id, parent_folder_id, folder_name, created_at, updated_at,
-	update_weekday, update_hour, update_minute`
+	update_weekday, update_hour, update_minute, title`
 
 func (r *quarkIngestFavoriteRepo) ListByAccount(ctx context.Context, accountID int64) ([]*domain.QuarkIngestFavorite, error) {
 	rows, err := r.db.read.QueryContext(ctx,
@@ -62,12 +62,13 @@ func (r *quarkIngestFavoriteRepo) Create(ctx context.Context, favorite *domain.Q
 	result, err := r.db.write.ExecContext(ctx,
 		`INSERT INTO buei_quark_ingest_favorites
 		   (account_id, link, folder_id, parent_folder_id, folder_name, created_at, updated_at,
-		    update_weekday, update_hour, update_minute)
-		 VALUES (?,?,?,?,?,?,?,?,?,?)`,
+		    update_weekday, update_hour, update_minute, title)
+		 VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
 		favorite.AccountID, strings.TrimSpace(favorite.Link), strings.TrimSpace(favorite.FolderID),
 		strings.TrimSpace(favorite.ParentFolderID), strings.TrimSpace(favorite.FolderName),
 		tsValue(createdAt), tsValue(updatedAt),
 		favorite.UpdateSchedule.Weekday, favorite.UpdateSchedule.Hour, favorite.UpdateSchedule.Minute,
+		strings.TrimSpace(favorite.Title),
 	)
 	if err != nil {
 		return nil, wrapDB(err)
@@ -86,12 +87,12 @@ func (r *quarkIngestFavoriteRepo) Update(ctx context.Context, favorite *domain.Q
 	result, err := r.db.write.ExecContext(ctx,
 		`UPDATE buei_quark_ingest_favorites
 		 SET link=?, folder_id=?, parent_folder_id=?, folder_name=?,
-		     update_weekday=?, update_hour=?, update_minute=?, updated_at=?
+		     update_weekday=?, update_hour=?, update_minute=?, updated_at=?, title=?
 		 WHERE id=? AND account_id=?`,
 		strings.TrimSpace(favorite.Link), strings.TrimSpace(favorite.FolderID),
 		strings.TrimSpace(favorite.ParentFolderID), strings.TrimSpace(favorite.FolderName),
 		favorite.UpdateSchedule.Weekday, favorite.UpdateSchedule.Hour, favorite.UpdateSchedule.Minute,
-		tsValue(time.Now().UTC()),
+		tsValue(time.Now().UTC()), strings.TrimSpace(favorite.Title),
 		favorite.ID, favorite.AccountID,
 	)
 	if err != nil {
@@ -110,6 +111,27 @@ func (r *quarkIngestFavoriteRepo) Update(ctx context.Context, favorite *domain.Q
 func (r *quarkIngestFavoriteRepo) Delete(ctx context.Context, id, accountID int64) error {
 	result, err := r.db.write.ExecContext(ctx,
 		`DELETE FROM buei_quark_ingest_favorites WHERE id=? AND account_id=?`, id, accountID)
+	if err != nil {
+		return wrapDB(err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return wrapDB(err)
+	}
+	if affected == 0 {
+		return domain.Errf(domain.CodeNotFound)
+	}
+	return nil
+}
+
+// UpdateTitle 只更新收藏标题（展示用），不动文件夹名。
+func (r *quarkIngestFavoriteRepo) UpdateTitle(ctx context.Context, id int64, title string) error {
+	result, err := r.db.write.ExecContext(ctx,
+		`UPDATE buei_quark_ingest_favorites
+		 SET title=?, updated_at=?
+		 WHERE id=?`,
+		strings.TrimSpace(title), tsValue(time.Now().UTC()), id,
+	)
 	if err != nil {
 		return wrapDB(err)
 	}
@@ -175,6 +197,7 @@ func scanQuarkIngestFavorite(row rowScanner) (*domain.QuarkIngestFavorite, error
 		&favorite.UpdateSchedule.Weekday,
 		&favorite.UpdateSchedule.Hour,
 		&favorite.UpdateSchedule.Minute,
+		&favorite.Title,
 	); err != nil {
 		return nil, err
 	}

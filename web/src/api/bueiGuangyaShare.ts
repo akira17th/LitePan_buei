@@ -205,9 +205,22 @@ export const bueiGuangyaShareApi = {
       undefined,
       signal,
     ),
+  // #region buei:ingest manual mark
+  /** 手动把勾选文件标记为已入库（只写转存历史，不动网盘）。 */
+  markTransferred: (savedLinkId: number, files: { file_id: string; original_name: string }[]) =>
+    http.post<{ marked: number }>("/admin/tools/guangya-share/mark-transferred", {
+      saved_link_id: savedLinkId,
+      files,
+    }),
+  // #endregion buei:ingest manual mark
   saved: () => http.get<{ items: GuangyaShareSavedLink[] }>("/admin/tools/guangya-share/saved"),
   updateSaved: (id: number, payload: { url: string; password: string }) =>
     http.put<GuangyaShareParseResult>(`/admin/tools/guangya-share/saved/${id}`, payload),
+  // #region buei:ingest custom title
+  /** 把收藏标题改成用户填写的值（光鸭 / 迅雷收藏通用）。 */
+  rename: (id: number, title: string) =>
+    http.put<{ saved: boolean }>(`/admin/tools/guangya-share/saved/${id}/title`, { title }),
+  // #endregion buei:ingest custom title
   // buei:ingest-update —— 保存收藏的更新时间（只用于展示更新节奏）。
   updateSavedSchedule: (id: number, payload: { update_weekday: number; update_hour: number; update_minute: number }) =>
     http.put<GuangyaShareSavedLink>(`/admin/tools/guangya-share/saved/${id}/schedule`, payload),

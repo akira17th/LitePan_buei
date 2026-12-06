@@ -400,3 +400,48 @@ func (h *Handler) bueiXunleiDiscard(w http.ResponseWriter, r *http.Request) {
 }
 
 // #endregion buei:xunlei-share-flash
+
+// bueiXunleiMarkTransferred 手动把勾选的迅雷文件标记为已入库（只写历史，不动光鸭文件）。
+func (h *Handler) bueiXunleiMarkTransferred(w http.ResponseWriter, r *http.Request) {
+	if !ensureServiceReady(w, h.buei.GuangyaShare != nil) {
+		return
+	}
+	var in struct {
+		SavedLinkID int64 `json:"saved_link_id"`
+		AccountID   int64 `json:"account_id"`
+		Files       []struct {
+			Path         string `json:"path"`
+			OriginalName string `json:"original_name"`
+			NewName      string `json:"new_name"`
+		} `json:"files"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeErr(w, err)
+		return
+	}
+	if in.SavedLinkID <= 0 {
+		writeErr(w, domain.Errorf(domain.CodeValidation, "收藏 ID 不能为空"))
+		return
+	}
+	states := make([]guangyashare.XunleiFileState, 0, len(in.Files))
+	for _, file := range in.Files {
+		if strings.TrimSpace(file.Path) == "" {
+			continue
+		}
+		name := strings.TrimSpace(file.NewName)
+		if name == "" {
+			name = strings.TrimSpace(file.OriginalName)
+		}
+		states = append(states, guangyashare.XunleiFileState{
+			FileID:       file.Path,
+			OriginalName: file.OriginalName,
+			NewName:      name,
+		})
+	}
+	if len(states) == 0 {
+		writeErr(w, domain.Errorf(domain.CodeValidation, "请先勾选要标记的文件"))
+		return
+	}
+	h.buei.GuangyaShare.MarkXunleiTransferred(r.Context(), in.SavedLinkID, in.AccountID, states)
+	writeOK(w, map[string]any{"marked": len(states)})
+}

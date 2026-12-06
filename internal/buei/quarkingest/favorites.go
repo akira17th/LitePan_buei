@@ -63,6 +63,17 @@ func (s *Service) UpdateFavorite(ctx context.Context, id int64, in FavoriteInput
 	return s.favorites.Update(ctx, favorite)
 }
 
+// RenameFavorite 只更新收藏标题（展示用），不动收藏文件夹名与链接。
+func (s *Service) RenameFavorite(ctx context.Context, id int64, title string) error {
+	if s == nil || s.favorites == nil {
+		return domain.Errorf(domain.CodeInternal, "夸克入库收藏服务未初始化")
+	}
+	if id <= 0 {
+		return domain.Errorf(domain.CodeValidation, "收藏 ID 不能为空")
+	}
+	return s.favorites.UpdateTitle(ctx, id, sanitizeFolderName(title))
+}
+
 // DeleteFavorite 删除收藏，并一并删除「来自：分享」中对应的收藏文件夹。
 func (s *Service) DeleteFavorite(ctx context.Context, id, accountID int64) error {
 	if s == nil || s.favorites == nil {

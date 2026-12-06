@@ -49,6 +49,7 @@ func (h *Handler) bueiXunleiPresetSave(w http.ResponseWriter, r *http.Request) {
 		EmbyLibraryID string                           `json:"emby_library_id"`
 		RenameReplace *bueiQuarkIngestRenameReplaceDTO `json:"rename_replace"`
 		FlashJSON     string                           `json:"flash_json"`
+		CustomTitle   bool                             `json:"custom_title"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeErr(w, err)
@@ -84,6 +85,7 @@ func (h *Handler) bueiXunleiPresetSave(w http.ResponseWriter, r *http.Request) {
 		EmbyLibraryID: in.EmbyLibraryID,
 		RenameReplace: renameReplace,
 		FlashJSON:     in.FlashJSON,
+		CustomTitle:   in.CustomTitle,
 	})
 	if err != nil {
 		writeErr(w, err)
@@ -91,7 +93,7 @@ func (h *Handler) bueiXunleiPresetSave(w http.ResponseWriter, r *http.Request) {
 	}
 	// #region buei:xunlei-share-flash
 	// 目标文件夹名与收藏标题不一致时，把收藏标题同步过去（与光鸭分享改名行为一致）。
-	if h.buei.GuangyaShare != nil && in.FavoriteID > 0 && in.Title != "" {
+	if h.buei.GuangyaShare != nil && in.FavoriteID > 0 && in.Title != "" && !in.CustomTitle {
 		_ = h.buei.GuangyaShare.RenameXunleiFavoriteTitle(r.Context(), in.FavoriteID, in.Title)
 	}
 	writeOK(w, map[string]any{"saved": true})
@@ -103,8 +105,9 @@ func (h *Handler) bueiXunleiPresetJSON(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		FavoriteID int64  `json:"favorite_id"`
-		FlashJSON  string `json:"flash_json"`
+		FavoriteID  int64  `json:"favorite_id"`
+		FlashJSON   string `json:"flash_json"`
+		CustomTitle *bool  `json:"custom_title"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeErr(w, err)
@@ -124,6 +127,9 @@ func (h *Handler) bueiXunleiPresetJSON(w http.ResponseWriter, r *http.Request) {
 		next = *preset
 	}
 	next.FlashJSON = in.FlashJSON
+	if in.CustomTitle != nil {
+		next.CustomTitle = *in.CustomTitle
+	}
 	if err := h.buei.QuarkIngest.SaveXunleiPreset(r.Context(), in.FavoriteID, next); err != nil {
 		writeErr(w, err)
 		return

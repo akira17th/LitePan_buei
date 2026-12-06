@@ -101,6 +101,11 @@ func (s *Service) ListXunleiFiles(ctx context.Context, linkID int64) ([]XunleiFi
 
 // #endregion buei:xunlei-share-flash
 
+// RenameFavoriteTitle 把收藏标题改成指定值（迅雷/光鸭分享收藏通用）；相同则不动。
+func (s *Service) RenameFavoriteTitle(ctx context.Context, linkID int64, title string) error {
+	return s.RenameXunleiFavoriteTitle(ctx, linkID, title)
+}
+
 // RenameXunleiFavoriteTitle 把收藏标题同步为目标文件夹名；相同则不动。
 func (s *Service) RenameXunleiFavoriteTitle(ctx context.Context, linkID int64, title string) error {
 	if s == nil || s.links == nil || linkID <= 0 {

@@ -136,6 +136,10 @@ const favoriteDialogOpen = ref(false);
 const favoriteEditing = ref<UnifiedFavorite | null>(null);
 const favoriteLink = ref("");
 const favoritePassword = ref("");
+// #region buei:ingest custom title
+// 收藏标题（非必填）：填了就以此为准，留空则沿用原逻辑（分享标题 / 收藏文件夹名）。
+const favoriteTitle = ref("");
+// #endregion buei:ingest custom title
 const favoriteProviderManual = ref<Provider>("quark");
 const favoriteSaving = ref(false);
 const favoriteError = ref("");
@@ -251,10 +255,21 @@ const hasSource = computed(() =>
     ? !!activeQuarkFavorite.value
     : !!result.value && !result.value.need_password,
 );
+// #region buei:ingest custom title
+// 收藏标题优先：用户手写过标题（或改名后的收藏）在浏览区顶部也显示同一个名字。
+const activeFavoriteTitle = computed(() => {
+  if (provider.value === "quark") return "";
+  const key = activeFavoriteKey.value;
+  if (!key?.startsWith("g:")) return "";
+  const id = Number(key.slice(2));
+  return savedLinks.value.find((item) => item.id === id)?.title?.trim() || "";
+});
+// #endregion buei:ingest custom title
+
 const sourceTitle = computed(() =>
   provider.value === "quark"
-    ? activeQuarkFavorite.value?.folder_name || "收藏文件夹"
-    : result.value?.title || "分享文件",
+    ? activeQuarkFavorite.value?.title || activeQuarkFavorite.value?.folder_name || "收藏文件夹"
+    : activeFavoriteTitle.value || result.value?.title || "分享文件",
 );
 const sourceSubtitle = computed(() =>
   provider.value === "quark"
@@ -316,7 +331,7 @@ const unifiedFavorites = computed<UnifiedFavorite[]>(() => {
       key: `q:${favorite.id}`,
       provider: "quark" as const,
       id: favorite.id,
-      title: favorite.folder_name || "未命名文件夹",
+      title: favorite.title || favorite.folder_name || "未命名文件夹",
       subtitle: `${favorite.accountName} · ${favorite.link}`,
       link: favorite.link,
       createdAt: favorite.created_at || favorite.updated_at || "",
@@ -383,6 +398,11 @@ const favoriteProvider = computed<Provider>(() => {
   if (favoriteIsMagnet.value) return "guangya";
   return favoriteDetectedProvider.value === "guangya" ? "guangya" : favoriteProviderManual.value;
 });
+// #region buei:ingest custom title
+// 标题对所有收藏都可用：夸克收藏的标题存独立字段，不改收藏文件夹名。
+const showFavoriteTitleField = computed(() => true);
+// #endregion buei:ingest custom title
+
 const favoriteQuarkAccountOptions = computed(() =>
   quarkAccounts.value.map((account) => ({ value: account.id, label: account.name })),
 );
@@ -509,6 +529,8 @@ const xunleiFlashJSONError = ref("");
 const xunleiFiles = ref<XunleiShareFile[]>([]);
 // 用户手动改过标题后，异步回来的预设不再覆盖它。
 const xunleiTitleTouched = ref(false);
+// 收藏是否手写过标题：手写过时「目标文件夹」不再跟着收藏标题走。
+const xunleiCustomTitle = ref(false);
 const favoriteIsXunlei = computed(
   () => favoriteDetectedProvider.value === "xunlei" || favoriteEditing.value?.provider === "xunlei",
 );
@@ -1756,6 +1778,17 @@ const canTransfer = computed(() => {
   );
 });
 
+// 手动标记已入库：与丢弃同一组收藏（夸克收藏没有这一步）。
+const canMark = computed(
+  () =>
+    (provider.value === "guangya" || provider.value === "xunlei") &&
+    !!result.value &&
+    !result.value.need_password &&
+    selectedFileCount.value > 0 &&
+    !interactionBusy.value,
+);
+const marking = ref(false);
+
 const canDiscard = computed(
   () =>
     (provider.value === "guangya" || provider.value === "xunlei") &&
@@ -1975,6 +2008,7 @@ function promptXunleiFlashJSON(link: GuangyaShareSavedLink, message: string) {
   };
   favoriteLink.value = (link.url || "").trim();
   favoritePassword.value = link.password || "";
+  favoriteTitle.value = link.title || "";
   xunleiFlashJSONInput.value = xunleiFlashJSON.value;
   favoriteError.value = "";
   favoriteDialogOpen.value = true;
@@ -2001,9 +2035,12 @@ async function parseXunleiFavorite(link: GuangyaShareSavedLink) {
   let json = "";
   try {
     const { preset } = await bueiXunleiApi.preset(link.id);
-    json = String((preset as Record<string, unknown> | null)?.flash_json ?? "");
+    const value = preset as Record<string, unknown> | null;
+    json = String(value?.flash_json ?? "");
+    xunleiCustomTitle.value = !!value?.custom_title;
   } catch {
     json = "";
+    xunleiCustomTitle.value = false;
   }
   xunleiFlashJSON.value = json;
   if (!json.trim()) {
@@ -2082,8 +2119,9 @@ function applyParsedXunlei(res: XunleiParseResult, link?: GuangyaShareSavedLink)
   sortDir.value = "asc";
   resetTmdbMatch();
   // 新解析：先按收藏标题重置，再等预设异步覆盖（用户改过则不再覆盖）。
+  // 手写过标题的收藏不把标题灌进「目标文件夹」，等预设里的文件夹名。
   xunleiTitleTouched.value = false;
-  folderTitle.value = link?.title || "";
+  if (!xunleiCustomTitle.value) folderTitle.value = link?.title || "";
   void applyXunleiPreset(res.saved_link_id || link?.id || 0);
 }
 
@@ -2098,6 +2136,7 @@ async function applyXunleiPreset(favoriteId: number) {
     if (typeof value.flash_json === "string" && value.flash_json.trim()) {
       xunleiFlashJSON.value = value.flash_json;
     }
+    xunleiCustomTitle.value = !!value.custom_title;
     restoringEmby = true;
     if (Number(value.account_id) > 0) {
       destination.value = {
@@ -2140,6 +2179,7 @@ async function saveXunleiPreset(favoriteId: number) {
   await bueiXunleiApi.savePreset({
     favorite_id: favoriteId,
     flash_json: xunleiFlashJSON.value,
+    custom_title: xunleiCustomTitle.value,
     account_id: destination.value.accountId,
     parent_id: destination.value.parentId,
     base_path: destination.value.path,
@@ -2449,6 +2489,9 @@ function resetFavoriteDialog() {
   favoriteEditing.value = null;
   favoriteLink.value = "";
   favoritePassword.value = "";
+  // #region buei:ingest custom title
+  favoriteTitle.value = "";
+  // #endregion buei:ingest custom title
   // #region buei:xunlei-share-flash
   xunleiFlashJSONInput.value = "";
   // #endregion buei:xunlei-share-flash
@@ -2505,6 +2548,9 @@ function openEditQuarkFavorite(favorite: UnifiedFavorite) {
   favoriteQuarkFolderId.value = entry.folder_id;
   favoriteQuarkParentFolderId.value = entry.parent_folder_id;
   favoriteQuarkFolderName.value = entry.folder_name;
+  // #region buei:ingest custom title
+  favoriteTitle.value = entry.title || "";
+  // #endregion buei:ingest custom title
   favoriteError.value = "";
   // #region buei:ingest-update
   applyFavoriteUpdateSchedule(entry.update_weekday, entry.update_hour, entry.update_minute);
@@ -2521,6 +2567,9 @@ function openEditGuangyaFavorite(favorite: UnifiedFavorite) {
   favoriteEditing.value = favorite;
   favoriteLink.value = link.url || link.share_id;
   favoritePassword.value = link.password || "";
+  // #region buei:ingest custom title
+  favoriteTitle.value = link.title || "";
+  // #endregion buei:ingest custom title
   favoriteError.value = "";
   // #region buei:xunlei-share-flash
   // 迅雷收藏回填已保存的秒传 JSON（列表里直接编辑时也要能带出来）。
@@ -2714,8 +2763,19 @@ async function submitFavorite() {
         await bueiGuangyaShareApi.updateSavedSchedule(scheduleTarget, favoriteUpdatePayload());
       }
       // #endregion buei:ingest-update
+      // #region buei:ingest custom title
+      const guangyaTitle = favoriteTitle.value.trim();
+      const guangyaLinkID = res.saved_link_id || editingFavorite?.id || 0;
+      if (guangyaTitle && guangyaLinkID) {
+        await bueiGuangyaShareApi.rename(guangyaLinkID, guangyaTitle);
+      }
+      // #endregion buei:ingest custom title
       applyParsedGuangya(res, link);
       if (!favoriteIsMagnet.value) await loadSavedLinks();
+      if (guangyaTitle && guangyaLinkID) {
+        const patched = savedLinks.value.find((item) => item.id === guangyaLinkID);
+        if (patched) patched.title = guangyaTitle;
+      }
       if (res.saved_link_id > 0) {
         activeFavoriteKey.value = `g:${res.saved_link_id}`;
       } else if (editingFavorite) {
@@ -2725,6 +2785,15 @@ async function submitFavorite() {
       toast.success(editingFavorite ? "光鸭收藏已更新" : "已添加光鸭收藏");
       return;
     }
+
+    // #region buei:ingest custom title
+    const customTitle = favoriteTitle.value.trim();
+    // 收藏标题：只在手写了标题时改成它（留空保持原逻辑）。
+    const applyFavoriteTitle = async (linkID: number) => {
+      if (!linkID || !customTitle) return;
+      await bueiGuangyaShareApi.rename(linkID, customTitle);
+    };
+    // #endregion buei:ingest custom title
 
     // #region buei:xunlei-share-flash
     if (targetProvider === "xunlei") {
@@ -2748,15 +2817,31 @@ async function submitFavorite() {
         return;
       }
       if (!jsonText) {
+        await applyFavoriteTitle(favoriteId);
+        xunleiCustomTitle.value = !!customTitle;
+        await bueiXunleiApi.savePresetJSON({
+          favorite_id: favoriteId,
+          flash_json: "",
+          custom_title: !!customTitle,
+        });
         xunleiFlashJSON.value = "";
         openXunleiFavoriteWithoutJSON(link_, "该收藏还没有秒传 JSON，点「填写 JSON」粘贴后再浏览文件");
+        await loadSavedLinks();
         toast.success("已收藏迅雷分享");
         return;
       }
+      await applyFavoriteTitle(favoriteId);
+      // 手写了标题就记下来：入库时不再用目标文件夹名覆盖它，目标文件夹也保持原值。
+      xunleiCustomTitle.value = !!customTitle;
+      await bueiXunleiApi.savePresetJSON({
+        favorite_id: favoriteId,
+        flash_json: jsonText,
+        custom_title: !!customTitle,
+      });
       xunleiFlashJSON.value = jsonText;
-      await bueiXunleiApi.savePresetJSON({ favorite_id: favoriteId, flash_json: jsonText });
       activeFavoriteKey.value = `g:${favoriteId}`;
       await parseXunleiFavorite(link_);
+      await loadSavedLinks();
       toast.success("迅雷分享收藏已保存");
       return;
     }
@@ -2786,6 +2871,12 @@ async function submitFavorite() {
     } else {
       saved = await bueiQuarkIngestApi.createFavorite(payload);
     }
+    // #region buei:ingest custom title
+    const quarkTitle = favoriteTitle.value.trim();
+    if (quarkTitle && saved.id) {
+      await bueiQuarkIngestApi.renameFavorite(saved.id, quarkTitle);
+    }
+    // #endregion buei:ingest custom title
     favoriteDialogOpen.value = false;
     await loadQuarkFavorites();
     const target = quarkFavorites.value.find((item) => item.id === saved.id);
@@ -3168,6 +3259,67 @@ async function deleteQuarkSelectedFiles() {
     toast.error(getApiErrorMessage(error, "删除文件失败"));
   } finally {
     quarkDeleting.value = false;
+  }
+}
+
+// 手动把勾选的文件标记为已入库（不动网盘，只写收藏的入库历史）。
+async function markTransferredSelected() {
+  if (!result.value || marking.value || transferring.value) return;
+  const files = selectedFiles.value;
+  if (!files.length) {
+    toast.info("请先勾选要标记的文件");
+    return;
+  }
+  if (!result.value.saved_link_id) {
+    toast.error("收藏记录不存在，请重新打开收藏");
+    return;
+  }
+  marking.value = true;
+  try {
+    if (provider.value === "xunlei") {
+      await bueiXunleiApi.markTransferred({
+        saved_link_id: result.value.saved_link_id,
+        files: files.map((file) => ({
+          path: file.id,
+          original_name: file.name,
+          new_name: file.name,
+        })),
+      });
+    } else {
+      await bueiGuangyaShareApi.markTransferred(
+        result.value.saved_link_id,
+        files.map((file) => ({ file_id: file.id, original_name: file.name })),
+      );
+    }
+    if (result.value) {
+      const now = new Date().toISOString();
+      const merged = new Map((result.value.transferred_files ?? []).map((file) => [file.file_id, file]));
+      for (const file of files) {
+        merged.set(file.id, {
+          file_id: file.id,
+          original_name: file.name,
+          new_name: file.name,
+          account_id: 0,
+          target_parent_id: "",
+          status: "transferred",
+          updated_at: now,
+        });
+      }
+      result.value = { ...result.value, transferred_files: [...merged.values()] };
+    }
+    const nextIds = new Set(selectedIds.value);
+    const nextMap = new Map(selectedMap.value);
+    for (const file of files) {
+      nextIds.delete(file.id);
+      nextMap.delete(file.id);
+    }
+    selectedIds.value = nextIds;
+    selectedMap.value = nextMap;
+    toast.success(`已标记 ${files.length} 个文件为已入库`);
+  } catch (error) {
+    toast.error(getApiErrorMessage(error, "标记已入库失败"));
+  } finally {
+    marking.value = false;
   }
 }
 
@@ -4294,17 +4446,28 @@ onBeforeUnmount(() => {
                 {{ quarkDeleting ? "删除中…" : "删除" }}
               </button>
             </template>
-            <button
-              v-else
-              type="button"
-              class="gys__discard"
-              title="将选中的文件标记为已丢弃"
-              :disabled="!canDiscard"
-              @click="discardSelected"
-            >
-              <SvgIcon name="trash" :size="13" />
-              {{ discarding ? "丢弃中…" : "丢弃" }}
-            </button>
+            <template v-else>
+              <button
+                type="button"
+                class="gys__discard"
+                title="将选中的文件标记为已丢弃"
+                :disabled="!canDiscard"
+                @click="discardSelected"
+              >
+                <SvgIcon name="trash" :size="13" />
+                {{ discarding ? "丢弃中…" : "丢弃" }}
+              </button>
+              <button
+                type="button"
+                class="gys__discard gys__mark"
+                title="将选中的文件标记为已入库（只记录状态，不动网盘文件）"
+                :disabled="!canMark"
+                @click="markTransferredSelected"
+              >
+                <SvgIcon name="circle-check" :size="13" />
+                {{ marking ? "标记中…" : "标记已入库" }}
+              </button>
+            </template>
           </div>
 
           <p v-if="parseError && provider === 'guangya'" class="gys__error">{{ parseError }}</p>
@@ -5079,6 +5242,20 @@ onBeforeUnmount(() => {
         />
       </label>
 
+      <!-- #region buei:ingest custom title -->
+      <label v-if="showFavoriteTitleField" class="gys__editor-field">
+        <span>标题</span>
+        <input
+          v-model="favoriteTitle"
+          type="text"
+          maxlength="120"
+          :disabled="favoriteSaving"
+          :placeholder="favoriteProvider === 'quark' ? '留空则使用收藏文件夹名' : '留空则使用分享标题'"
+        />
+        <small>非必填，填写后收藏列表按此标题显示</small>
+      </label>
+      <!-- #endregion buei:ingest custom title -->
+
       <label v-if="showFavoriteProviderSelect" class="gys__editor-field">
         <span>云盘</span>
         <AppSelect
@@ -5716,6 +5893,13 @@ onBeforeUnmount(() => {
   border-color: color-mix(in srgb, var(--danger) 45%, var(--border));
   color: var(--danger);
 }
+
+/* #region buei:ingest manual mark */
+.gys__mark:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--success, #1a9f5b) 45%, var(--border));
+  color: var(--success, #1a9f5b);
+}
+/* #endregion buei:ingest manual mark */
 
 .gys__discard:disabled {
   opacity: 0.45;

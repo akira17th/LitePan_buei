@@ -32,6 +32,8 @@ type XunleiPreset struct {
 	RenameReplace *RenameReplace `json:"rename_replace,omitempty"`
 	// FlashJSON 是收藏保存的迅雷秒传 JSON（浏览器脚本导出），打开收藏时据此渲染文件列表。
 	FlashJSON string `json:"flash_json,omitempty"`
+	// CustomTitle 表示用户在收藏里手写了标题，入库时不再用目标文件夹名覆盖它。
+	CustomTitle bool `json:"custom_title,omitempty"`
 }
 
 func xunleiPresetKey(favoriteID int64) string {

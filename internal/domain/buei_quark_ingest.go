@@ -13,8 +13,10 @@ type QuarkIngestFavorite struct {
 	FolderID       string
 	ParentFolderID string
 	FolderName     string
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
+	// Title 是用户手写的收藏标题（可空，空则显示 FolderName）。
+	Title     string
+	CreatedAt time.Time
+	UpdatedAt time.Time
 	// UpdateSchedule 是用户在收藏弹窗里设置的更新时间（仅用于展示更新节奏）。
 	UpdateSchedule IngestUpdateSchedule
 }
@@ -26,4 +28,6 @@ type QuarkIngestFavoriteRepository interface {
 	Update(ctx context.Context, favorite *QuarkIngestFavorite) (*QuarkIngestFavorite, error)
 	Delete(ctx context.Context, id, accountID int64) error
 	UpdateFolderName(ctx context.Context, id int64, name string) error
+	// UpdateTitle 只更新收藏标题（展示用，不动收藏文件夹名）。
+	UpdateTitle(ctx context.Context, id int64, title string) error
 }

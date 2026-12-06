@@ -22,6 +22,8 @@ export interface QuarkIngestFavorite {
   folder_id: string;
   parent_folder_id: string;
   folder_name: string;
+  /** buei:ingest custom title —— 用户手写的收藏标题（空则显示 folder_name）。 */
+  title?: string;
   created_at?: string;
   updated_at?: string;
   // buei:ingest-update —— 收藏的更新时间：-1 不设置，0 每天，1–7 周一–周日。
@@ -191,6 +193,11 @@ export const bueiQuarkIngestApi = {
     http.post<QuarkIngestFavorite>("/admin/tools/quark-ingest/favorites", payload),
   updateFavorite: (id: number, payload: QuarkIngestFavoritePayload) =>
     http.put<QuarkIngestFavorite>(`/admin/tools/quark-ingest/favorites/${id}`, payload),
+  // #region buei:ingest custom title
+  /** 只更新收藏标题（展示用，不改收藏文件夹名）。 */
+  renameFavorite: (id: number, title: string) =>
+    http.put<{ saved: boolean }>(`/admin/tools/quark-ingest/favorites/${id}/title`, { title }),
+  // #endregion buei:ingest custom title
   deleteFavorite: (id: number, accountId: number) =>
     http.del<{ deleted: boolean }>(`/admin/tools/quark-ingest/favorites/${id}`, undefined, {
       account_id: accountId,

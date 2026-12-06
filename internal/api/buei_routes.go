@@ -59,10 +59,13 @@ func (h *Handler) registerBueiRoutes(r chi.Router) {
 		r.Post("/transfer", h.bueiGuangyaShareTransfer)
 		r.Get("/progress", h.bueiGuangyaShareProgress)
 		r.Post("/discard", h.bueiGuangyaShareDiscard)
+		r.Post("/mark-transferred", h.bueiGuangyaShareMarkTransferred)
 		r.Get("/saved", h.bueiGuangyaShareSavedList)
 		r.Put("/saved/{id}", h.bueiGuangyaShareSavedUpdate)
 		// buei:ingest-update —— 收藏更新时间设置（仅展示用）。
 		r.Put("/saved/{id}/schedule", h.bueiGuangyaShareSavedSchedule)
+		// buei:ingest custom title —— 收藏标题手动填写。
+		r.Put("/saved/{id}/title", h.bueiGuangyaShareRename)
 		r.Delete("/saved/{id}", h.bueiGuangyaShareSavedDelete)
 	})
 	r.Route("/tools/quark-ingest", func(r chi.Router) {
@@ -70,6 +73,8 @@ func (h *Handler) registerBueiRoutes(r chi.Router) {
 		r.Get("/favorites", h.bueiQuarkIngestFavorites)
 		r.Post("/favorites", h.bueiQuarkIngestFavoriteCreate)
 		r.Put("/favorites/{id}", h.bueiQuarkIngestFavoriteUpdate)
+		// buei:ingest custom title —— 收藏标题手动填写（不影响收藏文件夹）。
+		r.Put("/favorites/{id}/title", h.bueiQuarkIngestFavoriteRename)
 		r.Delete("/favorites/{id}", h.bueiQuarkIngestFavoriteDelete)
 		r.Post("/flatten", h.bueiQuarkIngestFlatten)
 		r.Post("/transfer", h.bueiQuarkIngestTransfer)
@@ -84,6 +89,7 @@ func (h *Handler) registerBueiRoutes(r chi.Router) {
 		r.Post("/parse", h.bueiXunleiParse)
 		r.Post("/saved", h.bueiXunleiSave)
 		r.Post("/discard", h.bueiXunleiDiscard)
+		r.Post("/mark-transferred", h.bueiXunleiMarkTransferred)
 		r.Put("/preset-json", h.bueiXunleiPresetJSON)
 		r.Get("/preset", h.bueiXunleiPresetGet)
 		r.Put("/preset", h.bueiXunleiPresetSave)

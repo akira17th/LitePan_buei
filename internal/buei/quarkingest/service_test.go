@@ -56,6 +56,15 @@ func (f *fakeFavoriteRepo) Delete(_ context.Context, id, accountID int64) error 
 	return nil
 }
 
+func (f *fakeFavoriteRepo) UpdateTitle(_ context.Context, id int64, title string) error {
+	if f.favorites != nil {
+		if favorite, ok := f.favorites[id]; ok {
+			favorite.Title = title
+		}
+	}
+	return nil
+}
+
 func (f *fakeFavoriteRepo) UpdateFolderName(_ context.Context, id int64, name string) error {
 	if f.renamed == nil {
 		f.renamed = map[int64]string{}

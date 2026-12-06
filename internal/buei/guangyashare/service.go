@@ -555,6 +555,45 @@ func (s *Service) Discard(ctx context.Context, in DiscardInput) (int, error) {
 	return len(records), nil
 }
 
+// MarkTransferred 手动把勾选的文件标记为已入库（不改动网盘，只写转存历史）。
+func (s *Service) MarkTransferred(ctx context.Context, linkID int64, files []TransferFile) (int, error) {
+	if s == nil || s.transfers == nil {
+		return 0, domain.Errorf(domain.CodeNotImplement, "转存历史未启用")
+	}
+	if linkID <= 0 {
+		return 0, domain.Errorf(domain.CodeValidation, "收藏 ID 不能为空")
+	}
+	normalized := normalizeTransferFiles(files)
+	if len(normalized) == 0 {
+		return 0, domain.Errorf(domain.CodeValidation, "请先勾选要标记的文件")
+	}
+	now := time.Now().UTC()
+	records := make([]*domain.GuangyaShareTransferredFile, 0, len(normalized))
+	for _, file := range normalized {
+		if file.IsDir {
+			continue
+		}
+		name := file.NewName
+		if strings.TrimSpace(name) == "" {
+			name = file.OriginalName
+		}
+		records = append(records, &domain.GuangyaShareTransferredFile{
+			FileID:       file.FileID,
+			OriginalName: file.OriginalName,
+			NewName:      name,
+			Status:       domain.GuangyaShareFileTransferred,
+			UpdatedAt:    now,
+		})
+	}
+	if len(records) == 0 {
+		return 0, domain.Errorf(domain.CodeValidation, "请先勾选要标记的文件")
+	}
+	if err := s.transfers.UpsertMany(ctx, linkID, records); err != nil {
+		return 0, err
+	}
+	return len(records), nil
+}
+
 func (s *Service) DeleteSavedLink(ctx context.Context, id int64) error {
 	if s == nil || s.links == nil {
 		return domain.Errorf(domain.CodeNotImplement, "收藏功能未启用")

@@ -338,6 +338,7 @@ type bueiQuarkIngestFavoriteDTO struct {
 	FolderID       string `json:"folder_id"`
 	ParentFolderID string `json:"parent_folder_id"`
 	FolderName     string `json:"folder_name"`
+	Title          string `json:"title"`
 	CreatedAt      string `json:"created_at,omitempty"`
 	UpdatedAt      string `json:"updated_at,omitempty"`
 	// #region buei:ingest-update
@@ -388,6 +389,7 @@ func bueiQuarkIngestFavoriteToDTO(favorite *domain.QuarkIngestFavorite) *bueiQua
 		FolderID:       favorite.FolderID,
 		ParentFolderID: favorite.ParentFolderID,
 		FolderName:     favorite.FolderName,
+		Title:          favorite.Title,
 		CreatedAt:      FormatAPITime(favorite.CreatedAt),
 		UpdatedAt:      FormatAPITime(favorite.UpdatedAt),
 		// #region buei:ingest-update
@@ -470,6 +472,30 @@ func (h *Handler) bueiQuarkIngestFavoriteUpdate(w http.ResponseWriter, r *http.R
 		return
 	}
 	writeOK(w, bueiQuarkIngestFavoriteToDTO(favorite))
+}
+
+// bueiQuarkIngestFavoriteRename 只更新收藏标题（展示用），不动收藏文件夹。
+func (h *Handler) bueiQuarkIngestFavoriteRename(w http.ResponseWriter, r *http.Request) {
+	if !ensureServiceReady(w, h.buei.QuarkIngest != nil) {
+		return
+	}
+	id, err := pathID(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	var body struct {
+		Title string `json:"title"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeErr(w, err)
+		return
+	}
+	if err := h.buei.QuarkIngest.RenameFavorite(r.Context(), id, body.Title); err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeOK(w, map[string]any{"saved": true})
 }
 
 func (h *Handler) bueiQuarkIngestFavoriteDelete(w http.ResponseWriter, r *http.Request) {

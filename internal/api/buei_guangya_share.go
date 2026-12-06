@@ -486,6 +486,62 @@ func (h *Handler) bueiGuangyaShareDiscard(w http.ResponseWriter, r *http.Request
 	writeOK(w, map[string]any{"discarded": count})
 }
 
+// bueiGuangyaShareRename 把收藏标题改成用户填写的值（光鸭 / 迅雷收藏通用）。
+func (h *Handler) bueiGuangyaShareRename(w http.ResponseWriter, r *http.Request) {
+	if !ensureServiceReady(w, h.buei.GuangyaShare != nil) {
+		return
+	}
+	id, err := pathID(r)
+	if err != nil || id <= 0 {
+		writeErr(w, domain.Errorf(domain.CodeValidation, "收藏 ID 无效"))
+		return
+	}
+	var in struct {
+		Title string `json:"title"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeErr(w, err)
+		return
+	}
+	if err := h.buei.GuangyaShare.RenameFavoriteTitle(r.Context(), id, in.Title); err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeOK(w, map[string]any{"saved": true})
+}
+
+// bueiGuangyaShareMarkTransferred 手动把勾选文件标记为已入库（只写转存历史，不动网盘）。
+func (h *Handler) bueiGuangyaShareMarkTransferred(w http.ResponseWriter, r *http.Request) {
+	if !ensureServiceReady(w, h.buei.GuangyaShare != nil) {
+		return
+	}
+	var in struct {
+		SavedLinkID int64 `json:"saved_link_id"`
+		Files       []struct {
+			FileID       string `json:"file_id"`
+			OriginalName string `json:"original_name"`
+		} `json:"files"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeErr(w, err)
+		return
+	}
+	files := make([]guangyashare.TransferFile, 0, len(in.Files))
+	for _, file := range in.Files {
+		files = append(files, guangyashare.TransferFile{
+			FileID:       file.FileID,
+			OriginalName: file.OriginalName,
+			NewName:      file.OriginalName,
+		})
+	}
+	count, err := h.buei.GuangyaShare.MarkTransferred(r.Context(), in.SavedLinkID, files)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeOK(w, map[string]any{"marked": count})
+}
+
 func (h *Handler) bueiGuangyaShareSavedList(w http.ResponseWriter, r *http.Request) {
 	if !ensureServiceReady(w, h.buei.GuangyaShare != nil) {
 		return
