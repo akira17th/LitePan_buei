@@ -347,6 +347,83 @@ const unifiedFavorites = computed<UnifiedFavorite[]>(() => {
   });
 });
 
+// #region buei:ingest favorite group
+// 收藏按手写标题归类：标题相同（非空）合并成一行，点开默认用最新添加的那个，
+// 组内其它收藏以顶部 tab 切换；每个收藏各自的保存位置 / 重命名 / 联动设置互不影响。
+type FavoriteGroup = { key: string; title: string; favorites: UnifiedFavorite[] };
+
+function favoriteCreatedAt(favorite: UnifiedFavorite) {
+  return Date.parse(favorite.createdAt) || 0;
+}
+
+const favoriteGroups = computed<FavoriteGroup[]>(() => {
+  const groups = new Map<string, FavoriteGroup>();
+  const list: FavoriteGroup[] = [];
+  for (const favorite of unifiedFavorites.value) {
+    const title = (favorite.title || "").trim();
+    // 空白标题不参与归类，各自单独占一行。
+    if (!title) {
+      list.push({ key: `solo:${favorite.key}`, title: favorite.title, favorites: [favorite] });
+      continue;
+    }
+    const existed = groups.get(title);
+    if (existed) {
+      existed.favorites.push(favorite);
+      continue;
+    }
+    const group: FavoriteGroup = { key: `title:${title}`, title, favorites: [favorite] };
+    groups.set(title, group);
+    list.push(group);
+  }
+  // 组内按添加时间倒序，第一个就是最新添加的收藏。
+  for (const group of list) {
+    if (group.favorites.length > 1) group.favorites.sort((a, b) => favoriteCreatedAt(b) - favoriteCreatedAt(a));
+  }
+  return list;
+});
+
+const activeFavorite = computed(
+  () => unifiedFavorites.value.find((favorite) => favorite.key === activeFavoriteKey.value) ?? null,
+);
+
+// 当前收藏所在的组（≥2 个收藏时才需要顶部 tab）。
+const activeFavoriteGroup = computed<UnifiedFavorite[]>(() => {
+  const active = activeFavorite.value;
+  if (!active) return [];
+  const title = (active.title || "").trim();
+  if (!title) return [];
+  const group = favoriteGroups.value.find((item) => item.title === title);
+  if (!group || group.favorites.length < 2) return [];
+  // tab 从左到右按添加时间升序，最新添加的在最后。
+  return [...group.favorites].sort((a, b) => favoriteCreatedAt(a) - favoriteCreatedAt(b));
+});
+
+function providerLabel(provider: UnifiedFavorite["provider"]) {
+  if (provider === "quark") return "夸克";
+  if (provider === "xunlei") return "迅雷";
+  return "光鸭";
+}
+
+function isFavoriteGroupActive(group: FavoriteGroup) {
+  return group.favorites.some((favorite) => favorite.key === activeFavoriteKey.value);
+}
+
+// 组内「当前这个」：已选中项优先，否则用最新添加的那个（列表默认点击目标）。
+function favoriteGroupTarget(group: FavoriteGroup) {
+  return group.favorites.find((favorite) => favorite.key === activeFavoriteKey.value) ?? group.favorites[0];
+}
+
+function openFavoriteGroup(group: FavoriteGroup) {
+  const target = group.favorites[0];
+  if (target) void selectFavorite(target);
+}
+
+function editFavoriteGroup(group: FavoriteGroup) {
+  const target = favoriteGroupTarget(group);
+  if (target) openEditFavorite(target);
+}
+// #endregion buei:ingest favorite group
+
 const favoritesLoading = computed(() => savedLoading.value || quarkFavoritesLoading.value);
 const favoritesError = computed(() => savedError.value || quarkFavoritesError.value);
 const favoriteDetectedProvider = computed(() => detectShareLinkProvider(favoriteLink.value));
@@ -1342,7 +1419,36 @@ function splitFileName(name: string) {
 
 const PREFIX_CONNECTORS = [".", "-", "_", " "] as const;
 
+// #region buei:ingest prefix connector
+// 目标文件夹里已有文件名中出现次数最多的连接符；没有则回落到按当前文件名判断。
+const targetPrefixConnector = computed(() => {
+  const counts = new Map<string, number>();
+  for (const item of targetFiles.value) {
+    if (item.is_dir) continue;
+    const { stem } = splitFileName(item.name);
+    for (const char of stem) {
+      if (!(PREFIX_CONNECTORS as readonly string[]).includes(char)) continue;
+      counts.set(char, (counts.get(char) ?? 0) + 1);
+    }
+  }
+  let best = "";
+  let bestCount = 0;
+  for (const char of PREFIX_CONNECTORS) {
+    const count = counts.get(char) ?? 0;
+    if (count > bestCount) {
+      best = char;
+      bestCount = count;
+    }
+  }
+  return best;
+});
+// #endregion buei:ingest prefix connector
+
 function detectPrefixConnector(stem: string) {
+  // #region buei:ingest prefix connector
+  const fromTarget = targetPrefixConnector.value;
+  if (fromTarget) return fromTarget;
+  // #endregion buei:ingest prefix connector
   // 沿用原文件名中最先出现的连接符；没有则使用短横线。
   const match = stem.match(/[.\-_ ]/);
   return match ? match[0] : "-";
@@ -4238,7 +4344,14 @@ onBeforeUnmount(() => {
             <section class="gys__panel gys__panel--saved">
               <div class="gys__panel-head">
                 <h4>收藏</h4>
-                <span class="gys__panel-count">{{ unifiedFavorites.length }}</span>
+                <!-- #region buei:ingest favorite group -->
+                <span
+                  class="gys__panel-count"
+                  :title="favoriteGroups.length !== unifiedFavorites.length
+                    ? `${favoriteGroups.length} 组收藏，共 ${unifiedFavorites.length} 个`
+                    : undefined"
+                >{{ favoriteGroups.length }}</span>
+                <!-- #endregion buei:ingest favorite group -->
                 <button
                   type="button"
                   class="gys__icon-btn gys__icon-btn--add"
@@ -4276,33 +4389,36 @@ onBeforeUnmount(() => {
                     {{ favoritesError }}
                     <button type="button" @click="loadAllFavorites">重试</button>
                   </div>
+                  <!-- #region buei:ingest favorite group -->
                   <div
-                    v-for="favorite in unifiedFavorites"
-                    :key="favorite.key"
+                    v-for="group in favoriteGroups"
+                    :key="group.key"
                     class="gys__saved-row"
-                    :class="{ 'is-active': activeFavoriteKey === favorite.key }"
+                    :class="{ 'is-active': isFavoriteGroupActive(group) }"
                   >
                     <button
                       type="button"
                       class="gys__saved-main"
-                      :title="favorite.link"
+                      :title="favoriteGroupTarget(group).link"
                       :disabled="interactionBusy"
-                      @click="selectFavorite(favorite)"
+                      @click="openFavoriteGroup(group)"
                     >
                       <SvgIcon name="hand-star-solid" :size="14" class="gys__saved-star" />
                       <span class="gys__saved-meta">
-                        <span class="gys__saved-title">{{ favorite.title }}</span>
-                        <span class="gys__saved-sub">
-                          <span class="gys__provider" :class="`is-${favorite.provider}`">
-                            {{
-                              favorite.provider === "quark"
-                                ? "夸克"
-                                : favorite.provider === "xunlei"
-                                  ? "迅雷"
-                                  : "光鸭"
-                            }}
+                        <span class="gys__saved-title">
+                          {{ group.title || "未命名分享" }}
+                          <span v-if="group.favorites.length > 1" class="gys__saved-badge">
+                            {{ group.favorites.length }}
                           </span>
-                          {{ favorite.subtitle }}
+                        </span>
+                        <span class="gys__saved-sub">
+                          <span
+                            class="gys__provider"
+                            :class="`is-${favoriteGroupTarget(group).provider}`"
+                          >
+                            {{ providerLabel(favoriteGroupTarget(group).provider) }}
+                          </span>
+                          {{ favoriteGroupTarget(group).subtitle }}
                         </span>
                       </span>
                     </button>
@@ -4312,12 +4428,13 @@ onBeforeUnmount(() => {
                         class="gys__saved-edit"
                         title="修改收藏"
                         :disabled="interactionBusy"
-                        @click.stop="openEditFavorite(favorite)"
+                        @click.stop="editFavoriteGroup(group)"
                       >
                         <SvgIcon name="hand-edit" :size="12" />
                       </button>
                     </div>
                   </div>
+                  <!-- #endregion buei:ingest favorite group -->
                 </div>
               </div>
             </section>
@@ -4341,6 +4458,23 @@ onBeforeUnmount(() => {
               <SvgIcon name="arrow-up-right-from-square" :size="13" />
             </a>
           </div>
+
+          <!-- #region buei:ingest favorite group -->
+          <!-- 同名收藏：点开后在这排 tab 里切换，各自的保存位置 / 重命名 / 联动互不影响 -->
+          <div v-if="hasSource && activeFavoriteGroup.length > 1" class="gys__favtabs">
+            <button
+              v-for="favorite in activeFavoriteGroup"
+              :key="favorite.key"
+              type="button"
+              class="gys__favtab"
+              :class="{ 'is-active': favorite.key === activeFavoriteKey }"
+              :disabled="interactionBusy"
+              @click="selectFavorite(favorite)"
+            >
+              <span class="gys__favtab-text">{{ providerLabel(favorite.provider) }}</span>
+            </button>
+          </div>
+          <!-- #endregion buei:ingest favorite group -->
 
           <!-- #region buei:quark-favorite-path -->
           <div
@@ -6962,6 +7096,59 @@ onBeforeUnmount(() => {
   color: var(--text);
   font-size: 12px;
 }
+
+/* #region buei:ingest favorite group */
+/* 同名收藏合并后，标题右侧的收藏数量角标 */
+.gys__saved-badge {
+  margin-left: 4px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--surface-hover);
+  color: var(--text-muted);
+  font-size: 10px;
+  line-height: 14px;
+  vertical-align: 1px;
+}
+
+/* 同名收藏切换 tab */
+.gys__favtabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  flex: 0 0 auto;
+  padding: 0 0 6px;
+}
+
+.gys__favtab {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 16px;
+  cursor: pointer;
+}
+
+.gys__favtab:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.gys__favtab.is-active {
+  border-color: var(--primary);
+  color: var(--primary);
+  background: var(--primary-soft, var(--surface-hover));
+}
+
+.gys__favtab-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* #endregion buei:ingest favorite group */
 
 .gys__saved-sub {
   overflow: hidden;
