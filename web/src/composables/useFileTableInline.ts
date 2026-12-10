@@ -169,6 +169,7 @@ export function useFileTableInline(options: {
     );
     // #region iina/infuse打开
     if (!file.is_dir && /\.(mp4|mkv|mov|webm)$/i.test(file.name)) {
+      items.push({ action: "open-senplayer", label: "用 SenPlayer 打开" });
       items.push({ action: "open-infuse", label: "用 Infuse 打开" });
       items.push({ action: "open-iina", label: "用 IINA 打开" });
     }
@@ -295,6 +296,7 @@ export function useFileTableInline(options: {
     if (action === "batch-move") options.batchMoveFiles();
     if (action === "batch-copy") options.batchCopyFiles();
 
+    if (action === "open-senplayer") options.openExternalApp(file, "senplayer");
     if (action === "open-iina") options.openExternalApp(file, "iina");
     if (action === "open-infuse") options.openExternalApp(file, "infuse");
   }

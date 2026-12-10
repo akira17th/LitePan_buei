@@ -329,7 +329,7 @@ export function useFileActions(options: {
   function openExternalApp(file: FileItem, extApp: string) {
     const accountId = options.getAccountId();
     if (accountId == null || file.is_dir) return;
-    if (extApp !== "iina" && extApp !== "infuse") {
+    if (extApp !== "iina" && extApp !== "infuse" && extApp !== "senplayer") {
       toast.warning(`不支持的外部程序：${file.name}`);
       return
     }
@@ -338,6 +338,7 @@ export function useFileActions(options: {
     const link = document.createElement("a");
     if (extApp === "iina") link.href = "iina://weblink?url=" + encodedUrl;
     if (extApp === "infuse") link.href = 'infuse://x-callback-url/play?url=' + encodedUrl;
+    if (extApp === "senplayer") link.href = 'senplayer://x-callback-url/play?url=' + encodedUrl;
     link.style.display = "none";
     document.body.appendChild(link);
     link.click();
