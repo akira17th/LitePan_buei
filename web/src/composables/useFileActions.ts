@@ -334,7 +334,8 @@ export function useFileActions(options: {
       return
     }
     const url = filesApi.downloadURL(accountId, file.id, file.name);
-    const encodedUrl = encodeURIComponent(window.location.href.replace(/\/+$/, '') + '/' + url.replace(/^\/+/, ''));
+    const location = window.location.href.replace(/\?.*/, '');
+    const encodedUrl = encodeURIComponent(location.replace(/\/+$/, '') + '/' + url.replace(/^\/+/, ''));
     const link = document.createElement("a");
     if (extApp === "iina") link.href = "iina://weblink?url=" + encodedUrl;
     if (extApp === "infuse") link.href = 'infuse://x-callback-url/play?url=' + encodedUrl;
