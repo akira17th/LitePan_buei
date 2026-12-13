@@ -41,6 +41,28 @@ export interface StrmScrapeItem {
   douban?: BueiDoubanScoreView;
 }
 
+export interface StrmScrapeArtwork {
+  backdrop_url?: string;
+  logo_url?: string;
+}
+
+export interface StrmScrapeFeaturedWork extends StrmScrapeArtwork {
+  item: StrmScrapeItem;
+}
+
+export interface StrmScrapeWorkDetail extends StrmScrapeArtwork {
+  play_url?: string;
+  play_files?: Array<{ name: string; play_url: string }>;
+  plot?: string;
+  rating?: number;
+  genres?: string[];
+  tags?: string[];
+  actors?: Array<{ name: string; role?: string; thumb_url?: string }>;
+  seasons?: Array<{ number: number; count: number }>;
+  season?: number;
+  episodes?: Array<{ number: number; title?: string; scraped: boolean; thumb_url?: string; play_url?: string }>;
+}
+
 export interface StrmScrapeProgress {
   running: boolean;
   strm_task_id: number;
@@ -162,6 +184,18 @@ export function fetchStrmScrapeItems(strmTaskId: number, query: StrmScrapeItemLi
   return http.get<StrmScrapeItemListResult>("/admin/strm-scrape/items", {
     strm_task_id: strmTaskId,
     ...query,
+  });
+}
+
+export function fetchStrmScrapeFeatured(strmTaskId: number) {
+  return http.get<StrmScrapeFeaturedWork[]>("/admin/strm-scrape/featured", { strm_task_id: strmTaskId });
+}
+
+export function fetchStrmScrapeWorkDetail(strmTaskId: number, itemId: string, season?: number) {
+  return http.get<StrmScrapeWorkDetail>("/admin/strm-scrape/detail", {
+    strm_task_id: strmTaskId,
+    item_id: itemId,
+    season,
   });
 }
 

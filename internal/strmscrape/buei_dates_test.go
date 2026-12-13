@@ -41,7 +41,8 @@ func TestWriteWorkNFOWithDates(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "tvshow.nfo")
 	year := 2023
-	if err := writeWorkNFOWithDates("tvshow", path, "漫长的季节", "35588177", "剧情", &year, MediaTypeTV, "2023-04-22", "2023-05-01", nil); err != nil {
+	tvInfo := tmdbInfo{Title: "漫长的季节", TMDBID: "35588177", Plot: "剧情", Year: &year}
+	if err := writeWorkNFOWithDates(path, MediaTypeTV, tvInfo, "2023-04-22", "2023-05-01", nil); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(path)
@@ -56,7 +57,8 @@ func TestWriteWorkNFOWithDates(t *testing.T) {
 
 	// 电影没有完结日期。
 	moviePath := filepath.Join(dir, "movie.nfo")
-	if err := writeWorkNFOWithDates("movie", moviePath, "奥本海默", "1", "", nil, MediaTypeMovie, "2023-08-30", "2023-09-30", nil); err != nil {
+	movieInfo := tmdbInfo{Title: "奥本海默", TMDBID: "1"}
+	if err := writeWorkNFOWithDates(moviePath, MediaTypeMovie, movieInfo, "2023-08-30", "2023-09-30", nil); err != nil {
 		t.Fatal(err)
 	}
 	movieData, err := os.ReadFile(moviePath)

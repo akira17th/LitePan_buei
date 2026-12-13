@@ -70,6 +70,7 @@
 | 定制 | 主要文件 |
 | --- | --- |
 | iOS 长按表格行弹出右键菜单 | `web/src/components/file/FileTable.vue` |
+| 后台菜单注册（辅助工具新增「影视入库」「豆瓣评分」tab 并默认进入影视入库；新增「Emby 媒体库」页面） | `web/src/config/adminMenu.ts`（上游 v1.0.0 起后台菜单的唯一数据源，`ADMIN_PAGES` / `getAdminPageTabs`） |
 | 文件菜单“用 IINA / Infuse 打开” | `web/src/components/file/FileBrowser.vue`、`FileTable.vue`、`web/src/composables/useFileActions.ts`、`useFileTableInline.ts` |
 | 下拉菜单禁止文本选中 | `web/src/styles/dropdown-menu.css` |
 | GHCR 自动构建（仅 amd64，推 `buei` 触发并更新 `latest`） | `.github/workflows/docker-build.yml` |
@@ -364,8 +365,11 @@ HTTP
 - 迁移文件在 `internal/store/migrations/NNNN_name.sql`，按版本号顺序执行，记录在 `schema_migrations`。
 - 迁移 SQL 按分号拆分执行，**字符串字面量里不要出现分号**。
 - 已执行的迁移绝不能修改或改编号；只能新增后续迁移。
-- 当前最新迁移为 `0047_strm_directory_ancestors.sql`（上游 0.5.8 的 `strm_remote_dir_cache.ancestor_ids`）；buei 新迁移从 `0048` 起。
-- 注意：上游 0.5.8 新增的 `0023_auth_denied_attempts.sql` / `0024_strm_directory_ancestors.sql` 与 buei 已发布的 `0023_buei_guangya_share_links.sql` / `0024_buei_guangya_share_destination.sql` 撞号，合并时已改名为 `0046_auth_denied_attempts.sql` / `0047_strm_directory_ancestors.sql`；迁移只按版本号记录，撞号会导致老库跳过执行、新库主键冲突。以后合并上游再遇到撞号，同样把上游新迁移改到 buei 末尾编号。
+- 当前最新迁移为 `0050_strm_initial_scan_done.sql`（上游 v1.0.0 的 `strm_tasks.initial_scan_done`）；buei 新迁移从 `0051` 起。
+- 注意：上游并入的新迁移若与 buei 已发布迁移撞号，一律把上游的文件改到 buei 末尾编号，不能改 buei 已执行过的文件：
+  - v0.5.8：`0023_auth_denied_attempts.sql` → `0046_`，`0024_strm_directory_ancestors.sql` → `0047_`；
+  - v1.0.0：`0025_strm_runs.sql` → `0049_`，`0026_strm_initial_scan_done.sql` → `0050_`。
+  迁移只按版本号记录，撞号会导致老库跳过执行、新库主键冲突；`internal/store/store_test.go` 里写死的迁移版本号（当前为 50）也要同步改。
 - 说明：`0033_buei_guangya_share_provider.sql`（夸克分享 provider）已随功能回撤删除，但部分已有数据库仍记录该版本；恢复夸克功能时沿用原文件即可，新迁移不要复用 0033。
 
 ### 4.8 全局设置

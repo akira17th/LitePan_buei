@@ -19,6 +19,8 @@ type tmdbInfo struct {
 	Original     string
 	Year         *int
 	Plot         string
+	Rating       float64
+	Genres       []string
 	PosterPath   string
 	BackdropPath string
 	Actors       []tmdbActor
@@ -98,8 +100,9 @@ func (s *Service) matchWork(ctx context.Context, client *tmdb.Client, g workGrou
 	}
 	if info.EpisodeCount == 0 && info.MediaType == MediaTypeTV {
 		if raw, lerr := client.Lookup(ctx, info.TMDBID, MediaTypeTV); lerr == nil {
-			if full, derr := decodeTMDBInfo(raw, MediaTypeTV); derr == nil && full.EpisodeCount > 0 {
-				info.EpisodeCount = full.EpisodeCount
+			if full, derr := decodeTMDBInfo(raw, MediaTypeTV); derr == nil {
+				info.EpisodeCount = max(0, full.EpisodeCount)
+				info.Genres = full.Genres
 			}
 		}
 	}
@@ -228,11 +231,7 @@ func (s *Service) writeMatchedOpts(ctx context.Context, client *tmdb.Client, g w
 			prevCommunity, hasPrevCommunity := readNFOCommunity(nfo)
 			// #endregion buei:rating
 			// #region buei:dates —— 完整写入时带上发行日期 / 完结日期
-			nfoRoot := "movie"
-			if mediaType == MediaTypeTV {
-				nfoRoot = "tvshow"
-			}
-			if err := writeWorkNFOWithDates(nfoRoot, nfo, info.Title, info.TMDBID, info.Plot, info.Year, mediaType, info.ReleaseDate, info.EndDate, actors); err != nil {
+			if err := writeWorkNFOWithDates(nfo, mediaType, info, info.ReleaseDate, info.EndDate, actors); err != nil {
 				return 0, err
 			}
 			// #endregion buei:dates
@@ -262,6 +261,10 @@ func (s *Service) writeMatchedOpts(ctx context.Context, client *tmdb.Client, g w
 					}
 				}
 			}
+		}
+		// 旧版 NFO 可能没有评分字段；手动重新匹配时只补评分，不重写其他元数据。
+		if err := appendNFORating(nfo, info.Rating); err != nil {
+			return 0, err
 		}
 	}
 	if (overwrite || !fileExists(poster)) && strings.TrimSpace(info.PosterPath) != "" {
@@ -320,6 +323,9 @@ func enrichTMDBExtras(ctx context.Context, client *tmdb.Client, info tmdbInfo, c
 	var payload map[string]any
 	if err := json.Unmarshal(raw, &payload); err != nil {
 		return info, fmt.Errorf("解析 TMDB 扩展信息：%w", err)
+	}
+	if genres := tmdbGenreNames(payload["genres"]); len(genres) > 0 {
+		info.Genres = genres
 	}
 	if cfg.Fanart {
 		info.BackdropPath = strings.TrimSpace(anyString(payload["backdrop_path"]))
@@ -566,12 +572,15 @@ func decodeTMDBInfo(raw json.RawMessage, mediaType string) (tmdbInfo, error) {
 		}
 	}
 	// #endregion buei:dates
+	rating, _ := m["vote_average"].(float64)
 	return tmdbInfo{
 		TMDBID:       id,
 		Title:        title,
 		Original:     original,
 		Year:         year,
 		Plot:         plot,
+		Rating:       rating,
+		Genres:       tmdbGenreNames(m["genres"]),
 		PosterPath:   poster,
 		BackdropPath: backdrop,
 		MediaType:    mediaType,
@@ -580,6 +589,18 @@ func decodeTMDBInfo(raw json.RawMessage, mediaType string) (tmdbInfo, error) {
 		ReleaseDate: releaseDate,
 		EndDate:     endDate,
 	}, nil
+}
+
+func tmdbGenreNames(value any) []string {
+	entries, _ := value.([]any)
+	var names []string
+	for _, entry := range entries {
+		genre, _ := entry.(map[string]any)
+		if name := strings.TrimSpace(anyString(genre["name"])); name != "" {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 func mustRaw(m map[string]any) json.RawMessage {

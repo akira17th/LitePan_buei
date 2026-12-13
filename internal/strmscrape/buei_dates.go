@@ -2,10 +2,8 @@ package strmscrape
 
 import (
 	"context"
-	"encoding/xml"
 	"os"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
@@ -100,22 +98,17 @@ func (s *Service) backfillWorkDates(ctx context.Context, client *tmdb.Client, g 
 }
 
 // writeWorkNFOWithDates 写入完整 NFO，并带上发行日期 / 完结日期。
-func writeWorkNFOWithDates(root, path, title, tmdbID, plot string, year *int, mediaType, releaseDate, endDate string, actors []nfoActor) error {
-	nfo := workNFO{
-		XMLName: xml.Name{Local: root},
-		Title:   strings.TrimSpace(title),
-		TMDBID:  strings.TrimSpace(tmdbID),
-		Plot:    strings.TrimSpace(plot),
-		Actors:  actors,
+//
+// 完整写入复用上游 writeWorkNFO（标题 / TMDB ID / 简介 / 类型 / TMDB 评分 / 演员），
+// 避免上游新增 NFO 字段时这里漏写；日期通过 patchNFODates 补进新文件。
+func writeWorkNFOWithDates(path, mediaType string, info tmdbInfo, releaseDate, endDate string, actors []nfoActor) error {
+	if err := writeWorkNFO(path, mediaType, info, actors); err != nil {
+		return err
 	}
-	if year != nil && *year > 0 {
-		nfo.Year = strconv.Itoa(*year)
+	if _, err := patchNFODates(path, mediaType, releaseDate, endDate); err != nil {
+		return err
 	}
-	nfo.Premiered = normalizeDateValue(releaseDate)
-	if mediaType == MediaTypeTV {
-		nfo.EndDate = normalizeDateValue(endDate)
-	}
-	return writeXML(path, nfo)
+	return nil
 }
 
 func nfoTagRe(tag string) *regexp.Regexp {

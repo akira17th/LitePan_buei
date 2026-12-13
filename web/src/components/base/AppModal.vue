@@ -7,7 +7,7 @@ const props = withDefaults(
   defineProps<{
     open: boolean;
     title?: string;
-    size?: "sm" | "md" | "lg" | "account" | "branch";
+    size?: "sm" | "md" | "lg" | "xl" | "split" | "account" | "branch";
     // bare：仅渲染弹窗外壳与默认插槽，去掉默认头部/内边距，由内容自带头部时使用。
     bare?: boolean;
     // nested：叠在另一层弹窗之上（目录选择等）。
@@ -39,7 +39,7 @@ useModalDismiss(computed(() => props.open), () => emit("close"));
           <!-- buei:modal-wide：bare 弹窗可通过 wide 放宽宽度上限 -->
           <div
             class="modal"
-            :class="[bare ? 'modal--bare' : `modal--${size}`, { 'modal--wide': wide }]"
+            :class="bare ? ['modal--bare', size !== 'md' ? `modal--${size}` : '', { 'modal--wide': wide } /* buei:modal-wide */] : `modal--${size}`"
             role="dialog"
           >
             <template v-if="bare">
@@ -140,6 +140,12 @@ useModalDismiss(computed(() => props.open), () => emit("close"));
   max-width: min(94vw, 1240px);
 }
 /* #endregion buei:modal-wide */
+.modal--xl {
+  max-width: 1080px;
+}
+.modal--split {
+  max-width: 920px;
+}
 
 .modal__head {
   display: flex;
