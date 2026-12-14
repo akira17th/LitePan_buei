@@ -12,6 +12,8 @@ func (h *Handler) registerBueiRoutes(r chi.Router) {
 		r.Get("/items/{itemID}", h.bueiEmbyLibraryItemDetail)
 		r.Delete("/items/{itemID}", h.bueiEmbyLibraryDeleteItem)
 		r.Post("/sync", h.bueiEmbyLibrarySync)
+		// buei:emby-library-refresh —— 直接刷新指定媒体库（POST /Items/{id}/Refresh）。
+		r.Post("/library-refresh", h.bueiEmbyLibraryRefresh)
 		r.Post("/archive", h.bueiEmbyLibraryArchive)
 		r.Post("/restore", h.bueiEmbyLibraryRestore)
 		// buei:emby-delete —— 删除项目：网盘文件夹 + STRM 文件夹，并刷新索引与媒体库。

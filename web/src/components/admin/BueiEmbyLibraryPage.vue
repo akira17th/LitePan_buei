@@ -13,6 +13,7 @@ import {
   deleteBueiEmbyLibraryItem,
   fetchBueiEmbyLibraryState,
   fetchBueiEmbyLibrarySyncState,
+  refreshBueiEmbyLibrary,
   restoreBueiEmbyLibraryItem,
   setBueiEmbyLibraryTVState,
   setBueiEmbyLibraryUserPlayed,
@@ -52,6 +53,8 @@ const loadingState = ref(true);
 const loadingItems = ref(false);
 const loadingDetail = ref(false);
 const syncingEmby = ref(false);
+// buei:emby-library-refresh —— 「刷库」只触发该媒体库的扫描，不重新读取项目列表。
+const refreshingLibrary = ref(false);
 const archivingItemID = ref("");
 const deletingItemID = ref("");
 const projectItem = ref<BueiEmbyLibraryItem | null>(null);
@@ -455,6 +458,21 @@ async function chooseLibrary(library: BueiEmbyLibrary) {
   void maybeAutoSync(library.id);
 }
 
+// 触发 Emby 对该媒体库的扫描（POST /Items/{id}/Refresh）。
+async function refreshEmbyLibrary() {
+  const library = selectedLibrary.value;
+  if (!library || refreshingLibrary.value || syncingEmby.value) return;
+  refreshingLibrary.value = true;
+  try {
+    await refreshBueiEmbyLibrary({ config_id: configId.value || undefined, library_id: library.id });
+    toast.success(`已触发「${library.name}」刷库`);
+  } catch (err) {
+    toast.error(getApiErrorMessage(err, "触发刷库失败"));
+  } finally {
+    refreshingLibrary.value = false;
+  }
+}
+
 async function refreshCurrentLibrary() {
   if (!selectedLibrary.value || loadingItems.value || syncingEmby.value) return;
   await loadItems(selectedLibrary.value.id, true);
@@ -709,6 +727,19 @@ onActivated(() => {
           <div class="emby-library-title-row">
             <h2>{{ selectedLibrary?.name || "选择一个媒体库" }}</h2>
             <div class="emby-library-toolbar">
+              <button
+                type="button"
+                class="emby-library-refresh"
+                :disabled="!selectedLibrary || refreshingLibrary || syncingEmby"
+                aria-label="触发该媒体库刷库"
+                title="触发该媒体库刷库"
+                :aria-busy="refreshingLibrary"
+                @click="refreshEmbyLibrary"
+              >
+                <BusySpinner v-if="refreshingLibrary" variant="notch" :size="13" />
+                <SvgIcon v-else name="rotate-right" :size="15" />
+                <span>{{ refreshingLibrary ? "刷库中…" : "刷库" }}</span>
+              </button>
               <button type="button" class="emby-library-refresh" :disabled="loadingItems || syncingEmby" aria-label="刷新当前媒体库" title="刷新当前媒体库" @click="refreshCurrentLibrary">
                 <SvgIcon name="rotate" :size="15" />
                 <span>刷新</span>

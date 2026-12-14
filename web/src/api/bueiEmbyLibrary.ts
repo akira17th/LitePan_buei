@@ -173,6 +173,14 @@ export function fetchBueiEmbyLibraryDetail(itemId: string, configId = "") {
 }
 
 
+/** buei:emby-library-refresh —— 直接刷新指定媒体库（Emby POST /Items/{id}/Refresh）。 */
+export function refreshBueiEmbyLibrary(input: { config_id?: string; library_id: string }) {
+  return http.post<{ refreshed: boolean; library_id: string }>(`${basePath}/library-refresh`, {
+    config_id: input.config_id || undefined,
+    library_id: input.library_id,
+  });
+}
+
 export function syncBueiEmbyLibrary(input: { config_id?: string; library_id: string; library_name?: string }) {
   return http.postWithTimeout<BueiEmbyLibrarySyncResult>(`${basePath}/sync`, input, 10 * 60 * 1000);
 }
