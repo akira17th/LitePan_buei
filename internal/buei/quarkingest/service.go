@@ -124,6 +124,10 @@ type IngestFile struct {
 	OriginalName string
 	NewName      string
 	IsDir        bool
+	// #region buei:quark ingest local dir
+	// LocalPath 是「本地目录模式」下该文件在服务器本地磁盘上的绝对路径。
+	LocalPath string
+	// #endregion buei:quark ingest local dir
 }
 
 // IngestInput 是入库入参。
@@ -171,6 +175,11 @@ type IngestInput struct {
 	// NormalUpload 为 true 时跳过秒传，改用普通上传把已下载的本地文件传到光鸭
 	// （秒传未命中后由用户在弹窗里选择「普传到光鸭」触发）。
 	NormalUpload bool
+	// #region buei:quark ingest local dir
+	// UseLocalDir 为 true 时不下载，直接用 LocalDir 里已下载好的文件秒传入库。
+	UseLocalDir bool
+	LocalDir    string
+	// #endregion buei:quark ingest local dir
 	// #endregion buei:quark ingest flash to guangya
 }
 
@@ -340,9 +349,12 @@ func (s *Service) Ingest(ctx context.Context, in IngestInput) (out *Result, err 
 	}
 
 	sourceParentID := normalizeParentID(in.SourceParentID)
-	if sourceParentID == "" {
+	// #region buei:quark ingest local dir
+	// 本地目录模式的源文件不在夸克收藏文件夹里，允许不指定收藏文件夹。
+	if sourceParentID == "" && !in.UseLocalDir {
 		return nil, domain.Errorf(domain.CodeValidation, "请在「来自：分享」文件夹内使用入库")
 	}
+	// #endregion buei:quark ingest local dir
 	targetPath, err := normalizeTargetPath(in.TargetPath)
 	if err != nil {
 		return nil, err
@@ -382,6 +394,11 @@ func (s *Service) Ingest(ctx context.Context, in IngestInput) (out *Result, err 
 	}()
 
 	// #region buei:quark ingest flash to guangya
+	// #region buei:quark ingest local dir
+	if in.UseLocalDir {
+		return s.ingestLocalDir(ctx, in, files, targetPath, progressID, &asyncPending)
+	}
+	// #endregion buei:quark ingest local dir
 	if in.FlashToGuangya {
 		return s.ingestFlash(ctx, in, files, targetPath, progressID, &asyncPending)
 	}
@@ -762,6 +779,8 @@ func normalizeIngestFiles(raw []IngestFile, ids []string) []IngestFile {
 			OriginalName: strings.TrimSpace(file.OriginalName),
 			NewName:      sanitizeRenameName(file.NewName),
 			IsDir:        file.IsDir,
+			// buei:quark ingest local dir —— 本地目录模式要带上文件绝对路径。
+			LocalPath: strings.TrimSpace(file.LocalPath),
 		}
 	}
 	sourceIDs := normalizeFileIDs(ids)

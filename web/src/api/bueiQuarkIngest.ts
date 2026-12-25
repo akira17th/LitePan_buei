@@ -24,6 +24,8 @@ export interface QuarkIngestFavorite {
   folder_name: string;
   /** buei:ingest custom title —— 用户手写的收藏标题（空则显示 folder_name）。 */
   title?: string;
+  /** buei:quark ingest local dir —— 本地目录（已自行下载好的文件目录）。 */
+  local_dir?: string;
   created_at?: string;
   updated_at?: string;
   // buei:ingest-update —— 收藏的更新时间：-1 不设置，0 每天，1–7 周一–周日。
@@ -38,6 +40,8 @@ export interface QuarkIngestFavoritePayload {
   folder_id: string;
   parent_folder_id: string;
   folder_name: string;
+  /** buei:quark ingest local dir —— 非空即本地目录模式（此时 link/folder_* 为空）。 */
+  local_dir?: string;
   /** buei:ingest-update —— 不传表示不设置更新时间。 */
   update_weekday?: number;
   update_hour?: number;
@@ -74,7 +78,20 @@ export interface QuarkIngestFile {
   original_name: string;
   new_name: string;
   is_dir: boolean;
+  /** buei:quark ingest local dir —— 本地目录模式下的文件绝对路径。 */
+  local_path?: string;
 }
+
+// #region buei:quark ingest local dir
+export interface QuarkIngestLocalDirFile {
+  name: string;
+  path: string;
+  rel_path: string;
+  is_dir: boolean;
+  size: number;
+  mod_time: number;
+}
+// #endregion buei:quark ingest local dir
 
 export interface QuarkIngestPayload {
   account_id: number;
@@ -105,6 +122,11 @@ export interface QuarkIngestPayload {
   flash_account_id?: number;
   /** 跳过秒传、直接用已下载文件普通上传（秒传未命中后的「普传后入库」）。 */
   normal_upload?: boolean;
+  // #region buei:quark ingest local dir
+  /** 本地目录模式：不做下载，直接用本地目录里已下载好的文件秒传入库。 */
+  use_local_dir?: boolean;
+  local_dir?: string;
+  // #endregion buei:quark ingest local dir
 }
 
 export interface QuarkIngestFlattenResult {
@@ -198,6 +220,13 @@ export const bueiQuarkIngestApi = {
   renameFavorite: (id: number, title: string) =>
     http.put<{ saved: boolean }>(`/admin/tools/quark-ingest/favorites/${id}/title`, { title }),
   // #endregion buei:ingest custom title
+  // #region buei:quark ingest local dir
+  /** 列出本地目录里的文件（本地目录模式的源文件表格）。 */
+  localDirFiles: (dir: string) =>
+    http.get<{ items: QuarkIngestLocalDirFile[]; dir: string }>("/admin/tools/quark-ingest/local-dir/files", {
+      dir,
+    }),
+  // #endregion buei:quark ingest local dir
   deleteFavorite: (id: number, accountId: number) =>
     http.del<{ deleted: boolean }>(`/admin/tools/quark-ingest/favorites/${id}`, undefined, {
       account_id: accountId,

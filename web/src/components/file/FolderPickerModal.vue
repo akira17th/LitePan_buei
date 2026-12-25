@@ -62,6 +62,10 @@ const emit = defineEmits<{
     dirs?: string[];
     selections?: FolderSelection[];
   }];
+  // #region buei:quark ingest local dir
+  // 外层需要按当前账号重新计算 rootAnchor 时监听这个事件。
+  changeAccount: [accountId: number];
+  // #endregion buei:quark ingest local dir
 }>();
 
 const selAccount = ref<number | null>(props.accountId);
@@ -232,6 +236,9 @@ function selectAccount(accountId: number) {
   if (selAccount.value === accountId) return;
   selAccount.value = accountId;
   selectedItems.value = [];
+  // #region buei:quark ingest local dir
+  emit("changeAccount", accountId);
+  // #endregion buei:quark ingest local dir
 }
 
 async function loadFavorites(accountId: number | null) {

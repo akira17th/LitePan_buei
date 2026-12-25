@@ -19,7 +19,7 @@ func NewQuarkIngestFavoriteRepo(db *DB) domain.QuarkIngestFavoriteRepository {
 }
 
 const quarkIngestFavoriteColumns = `id, account_id, link, folder_id, parent_folder_id, folder_name, created_at, updated_at,
-	update_weekday, update_hour, update_minute, title`
+	update_weekday, update_hour, update_minute, title, local_dir`
 
 func (r *quarkIngestFavoriteRepo) ListByAccount(ctx context.Context, accountID int64) ([]*domain.QuarkIngestFavorite, error) {
 	rows, err := r.db.read.QueryContext(ctx,
@@ -62,13 +62,13 @@ func (r *quarkIngestFavoriteRepo) Create(ctx context.Context, favorite *domain.Q
 	result, err := r.db.write.ExecContext(ctx,
 		`INSERT INTO buei_quark_ingest_favorites
 		   (account_id, link, folder_id, parent_folder_id, folder_name, created_at, updated_at,
-		    update_weekday, update_hour, update_minute, title)
-		 VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+		    update_weekday, update_hour, update_minute, title, local_dir)
+		 VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
 		favorite.AccountID, strings.TrimSpace(favorite.Link), strings.TrimSpace(favorite.FolderID),
 		strings.TrimSpace(favorite.ParentFolderID), strings.TrimSpace(favorite.FolderName),
 		tsValue(createdAt), tsValue(updatedAt),
 		favorite.UpdateSchedule.Weekday, favorite.UpdateSchedule.Hour, favorite.UpdateSchedule.Minute,
-		strings.TrimSpace(favorite.Title),
+		strings.TrimSpace(favorite.Title), strings.TrimSpace(favorite.LocalDir),
 	)
 	if err != nil {
 		return nil, wrapDB(err)
@@ -87,12 +87,12 @@ func (r *quarkIngestFavoriteRepo) Update(ctx context.Context, favorite *domain.Q
 	result, err := r.db.write.ExecContext(ctx,
 		`UPDATE buei_quark_ingest_favorites
 		 SET link=?, folder_id=?, parent_folder_id=?, folder_name=?,
-		     update_weekday=?, update_hour=?, update_minute=?, updated_at=?, title=?
+		     update_weekday=?, update_hour=?, update_minute=?, updated_at=?, title=?, local_dir=?
 		 WHERE id=? AND account_id=?`,
 		strings.TrimSpace(favorite.Link), strings.TrimSpace(favorite.FolderID),
 		strings.TrimSpace(favorite.ParentFolderID), strings.TrimSpace(favorite.FolderName),
 		favorite.UpdateSchedule.Weekday, favorite.UpdateSchedule.Hour, favorite.UpdateSchedule.Minute,
-		tsValue(time.Now().UTC()), strings.TrimSpace(favorite.Title),
+		tsValue(time.Now().UTC()), strings.TrimSpace(favorite.Title), strings.TrimSpace(favorite.LocalDir),
 		favorite.ID, favorite.AccountID,
 	)
 	if err != nil {
@@ -198,6 +198,7 @@ func scanQuarkIngestFavorite(row rowScanner) (*domain.QuarkIngestFavorite, error
 		&favorite.UpdateSchedule.Hour,
 		&favorite.UpdateSchedule.Minute,
 		&favorite.Title,
+		&favorite.LocalDir,
 	); err != nil {
 		return nil, err
 	}

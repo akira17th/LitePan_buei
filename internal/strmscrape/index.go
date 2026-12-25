@@ -391,6 +391,7 @@ SELECT id, rel_dir, strm_name, title, year, media_type, status,
        file_count, ep_local, ep_tmdb, ep_scraped, tv_state, added_at, release_date, end_date
 FROM items
 `
+
 // #endregion buei:dates
 
 func (s *Service) listIndexItems(strmTaskID int64, query ItemListQuery) (ItemListResult, error) {

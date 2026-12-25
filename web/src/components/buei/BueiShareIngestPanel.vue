@@ -21,6 +21,7 @@ import {
   type QuarkIngestProgress,
   type QuarkIngestProgressFile,
   type QuarkIngestStagedFile,
+  type QuarkIngestLocalDirFile,
 } from "@/api/bueiQuarkIngest";
 import { ApiError, getApiErrorMessage } from "@/api/client";
 import { filesApi } from "@/api/files";
@@ -58,6 +59,9 @@ import BusySpinner from "@/components/base/BusySpinner.vue";
 import AccountFolderField from "@/components/admin/AccountFolderField.vue";
 import AppSelect from "@/components/base/AppSelect.vue";
 import FolderPickerModal from "@/components/file/FolderPickerModal.vue";
+// #region buei:quark ingest local dir
+import LocalDirBrowserModal from "@/components/common/LocalDirBrowserModal.vue";
+// #endregion buei:quark ingest local dir
 import SvgIcon from "@/components/icons/SvgIcon.vue";
 import BueiGuangyaShareConfirm, {
   type RenamePreviewRow,
@@ -131,6 +135,17 @@ const quarkSourceItems = ref<FileItem[]>([]);
 const quarkSourceLoading = ref(false);
 const quarkSourceError = ref("");
 let quarkSourceSeq = 0;
+// #region buei:quark ingest local dir
+// 夸克收藏的目录来源二选一：填了 local_dir 即「本地目录」模式（直接从本地目录读取已下载好的文件，
+// 跳过下载直接秒传到光鸭）；否则是原有的「网盘目录」模式。
+const quarkLocalItems = ref<QuarkIngestLocalDirFile[]>([]);
+const quarkLocalLoading = ref(false);
+const quarkLocalError = ref("");
+let quarkLocalSeq = 0;
+const quarkLocalDir = computed(() =>
+  String(activeQuarkFavorite.value?.local_dir || "").trim(),
+);
+// #endregion buei:quark ingest local dir
 
 const favoriteDialogOpen = ref(false);
 const favoriteEditing = ref<UnifiedFavorite | null>(null);
@@ -151,7 +166,31 @@ const favoriteQuarkInboxError = ref("");
 const favoriteQuarkFolderId = ref("");
 const favoriteQuarkParentFolderId = ref("");
 const favoriteQuarkFolderName = ref("");
+// #region buei:quark ingest local dir
+// 夸克收藏的目录模式：网盘目录 / 本地目录二选一（不是同时配置再切换）。
+const favoriteQuarkDirMode = ref<"cloud" | "local">("cloud");
+// 本地目录路径（仅本地目录模式使用）。
+const favoriteQuarkLocalDir = ref("");
+const favoriteLocalDirPickerOpen = ref(false);
+// #endregion buei:quark ingest local dir
 const favoriteFolderPickerOpen = ref(false);
+// 选择器里锁定浏览范围为当前账号的「来自：分享」（加载完成后生效）。
+const favoriteFolderRootAnchor = computed(() =>
+  favoriteQuarkInbox.value
+    ? {
+        parentId: favoriteQuarkInbox.value.id,
+        path: `/${favoriteQuarkInbox.value.name}`,
+        label: favoriteQuarkInbox.value.name,
+      }
+    : undefined,
+);
+// 合并的「夸克账号 + 收藏文件夹」选择器（复用保存位置那套账号+目录选择器）。
+const favoriteQuarkFolderDisplay = computed(() => {
+  const account = quarkAccounts.value.find((item) => item.id === favoriteQuarkAccountId.value);
+  if (!account) return "";
+  const path = favoriteQuarkFolderName.value ? `来自：分享/${favoriteQuarkFolderName.value}` : "";
+  return path ? `${account.name} /${path}` : account.name;
+});
 // #region buei:ingest-update
 // 收藏的更新时间：-1 表示不设置，0 每天，1–7 周一–周日；只用于收藏打开时提示更新节奏。
 const INGEST_UPDATE_NONE = -1;
@@ -241,14 +280,51 @@ const quarkMappedItems = computed(() => {
   return quarkSourceItems.value.map((item) => quarkToShareItem(item, favorite));
 });
 
+// #region buei:quark ingest local dir
+const quarkLocalMappedItems = computed(() => {
+  const favorite = activeQuarkFavorite.value;
+  if (!favorite) return [];
+  return quarkLocalItems.value.map((item) => ({
+    id: item.path,
+    parent_id: favorite.folder_id,
+    name: item.name,
+    is_dir: item.is_dir,
+    size: item.size,
+    mod_time: item.mod_time ? new Date(item.mod_time * 1000).toISOString() : "",
+    file_type: 0,
+    kind: item.is_dir
+      ? ("folder" as GuangyaShareKind)
+      : ingestKindFromFile({ id: item.path, name: item.name, size: item.size, is_dir: false }),
+    path: `${quarkLocalDir.value}/${item.name}`,
+    depth: 1,
+  })) as GuangyaShareItem[];
+});
+// 当前夸克收藏是否处于本地目录模式（本地目录与网盘目录二选一，由收藏自身决定）。
+const quarkInLocalMode = computed(() => provider.value === "quark" && !!quarkLocalDir.value);
+// 实际生效的「秒传到光鸭」：本地目录模式固定为开启且不可关闭。
+const quarkFlashOn = computed(() => flashToGuangya.value || quarkInLocalMode.value);
+// #endregion buei:quark ingest local dir
+
 const sourceItems = computed(() =>
-  provider.value === "quark" ? quarkMappedItems.value : currentItems.value,
+  provider.value === "quark"
+    ? quarkInLocalMode.value
+      ? quarkLocalMappedItems.value
+      : quarkMappedItems.value
+    : currentItems.value,
 );
 const sourceLoading = computed(() =>
-  provider.value === "quark" ? quarkSourceLoading.value : currentFolderLoading.value,
+  provider.value === "quark"
+    ? quarkInLocalMode.value
+      ? quarkLocalLoading.value
+      : quarkSourceLoading.value
+    : currentFolderLoading.value,
 );
 const sourceError = computed(() =>
-  provider.value === "quark" ? quarkSourceError.value : currentFolderError.value,
+  provider.value === "quark"
+    ? quarkInLocalMode.value
+      ? quarkLocalError.value
+      : quarkSourceError.value
+    : currentFolderError.value,
 );
 const hasSource = computed(() =>
   provider.value === "quark"
@@ -268,12 +344,18 @@ const activeFavoriteTitle = computed(() => {
 
 const sourceTitle = computed(() =>
   provider.value === "quark"
-    ? activeQuarkFavorite.value?.title || activeQuarkFavorite.value?.folder_name || "收藏文件夹"
+    ? activeQuarkFavorite.value?.title ||
+      (quarkInLocalMode.value
+        ? localDirBaseName(quarkLocalDir.value)
+        : activeQuarkFavorite.value?.folder_name) ||
+      "收藏文件夹"
     : activeFavoriteTitle.value || result.value?.title || "分享文件",
 );
 const sourceSubtitle = computed(() =>
   provider.value === "quark"
-    ? `夸克 · ${activeQuarkFavorite.value?.accountName || "未选择账号"}`
+    ? `夸克 · ${activeQuarkFavorite.value?.accountName || "未选择账号"}${
+        quarkInLocalMode.value ? " · 本地目录" : ""
+      }`
     : result.value?.owner || "光鸭",
 );
 // #region buei:guangya magnet ingest
@@ -292,6 +374,9 @@ const currentMagnetAccountID = computed(() => {
 // 夸克收藏文件夹在账号内的路径：根目录 → 来自：分享 → 收藏文件夹。
 const quarkFavoritePath = computed(() => {
   if (provider.value !== "quark") return "";
+  // #region buei:quark ingest local dir
+  if (quarkInLocalMode.value) return quarkLocalDir.value;
+  // #endregion buei:quark ingest local dir
   const name = String(activeQuarkFavorite.value?.folder_name || "").trim();
   // 根目录直接用「/」表示，不再写「全部文件」。
   const parts = ["来自：分享", name].filter(Boolean);
@@ -331,7 +416,8 @@ const unifiedFavorites = computed<UnifiedFavorite[]>(() => {
       key: `q:${favorite.id}`,
       provider: "quark" as const,
       id: favorite.id,
-      title: favorite.title || favorite.folder_name || "未命名文件夹",
+      // buei:quark ingest local dir —— 本地目录模式没有链接/收藏文件夹，用目录名兜底。
+      title: favorite.title || favorite.folder_name || localDirBaseName(favorite.local_dir) || "未命名文件夹",
       subtitle: `${favorite.accountName} · ${favorite.link}`,
       link: favorite.link,
       createdAt: favorite.created_at || favorite.updated_at || "",
@@ -351,6 +437,17 @@ const unifiedFavorites = computed<UnifiedFavorite[]>(() => {
 // 收藏按手写标题归类：标题相同（非空）合并成一行，点开默认用最新添加的那个，
 // 组内其它收藏以顶部 tab 切换；每个收藏各自的保存位置 / 重命名 / 联动设置互不影响。
 type FavoriteGroup = { key: string; title: string; favorites: UnifiedFavorite[] };
+
+// #region buei:quark ingest local dir
+// 本地目录的末段目录名，用作没有标题/收藏文件夹名时的兜底显示。
+function localDirBaseName(dir?: string) {
+  const parts = String(dir || "")
+    .trim()
+    .split(/[\\/]/)
+    .filter(Boolean);
+  return parts[parts.length - 1] || "";
+}
+// #endregion buei:quark ingest local dir
 
 function favoriteCreatedAt(favorite: UnifiedFavorite) {
   return Date.parse(favorite.createdAt) || 0;
@@ -479,10 +576,6 @@ const favoriteProvider = computed<Provider>(() => {
 // 标题对所有收藏都可用：夸克收藏的标题存独立字段，不改收藏文件夹名。
 const showFavoriteTitleField = computed(() => true);
 // #endregion buei:ingest custom title
-
-const favoriteQuarkAccountOptions = computed(() =>
-  quarkAccounts.value.map((account) => ({ value: account.id, label: account.name })),
-);
 
 const selectedIds = ref<Set<string>>(new Set());
 const selectedMap = ref<Map<string, GuangyaShareItem>>(new Map());
@@ -889,7 +982,14 @@ interface PendingTransfer {
   target: string;
   count: number;
   renames: RenamePreviewRow[];
-  files: { fileId: string; originalName: string; newName: string; isDir: boolean }[];
+  files: {
+    fileId: string;
+    originalName: string;
+    newName: string;
+    isDir: boolean;
+    // buei:quark ingest local dir
+    localPath?: string;
+  }[];
   browsePath: GuangyaShareBrowseCrumb[];
   renameReplace: {
     enabled: boolean;
@@ -920,6 +1020,11 @@ interface PendingTransfer {
   flashAccountId?: number;
   // normalUpload: 跳过秒传，直接用已下载文件普通上传（秒传未命中后的「普传后入库」）。
   normalUpload?: boolean;
+  // #region buei:quark ingest local dir
+  // useLocalDir: 直接用本地目录里已下载好的文件入库，跳过下载步骤。
+  useLocalDir?: boolean;
+  localDir?: string;
+  // #endregion buei:quark ingest local dir
   // #endregion buei:quark ingest flash to guangya
 }
 
@@ -1201,7 +1306,7 @@ const pickerInitialPath = computed(() => destination.value?.path || "/");
 const pickerAccounts = computed(() => {
   if (provider.value === "quark") {
     // #region buei:quark ingest flash to guangya
-    if (flashToGuangya.value) return guangyaAccounts.value;
+    if (quarkFlashOn.value) return guangyaAccounts.value;
     // #endregion buei:quark ingest flash to guangya
     const accountId = activeQuarkFavorite.value?.account_id;
     return quarkAccounts.value.filter((account) => account.id === accountId);
@@ -1221,7 +1326,7 @@ const pickerAccounts = computed(() => {
 const pickerTitle = computed(() => {
   if (provider.value === "quark") {
     // #region buei:quark ingest flash to guangya
-    if (flashToGuangya.value) return "选择光鸭账号内的目录";
+    if (quarkFlashOn.value) return "选择光鸭账号内的目录";
     // #endregion buei:quark ingest flash to guangya
     return "选择当前夸克账号内的目录";
   }
@@ -1848,8 +1953,8 @@ const interactionBusy = computed(
 const canTransfer = computed(() => {
   if (provider.value === "quark") {
     // #region buei:quark ingest flash to guangya
-    // 秒传模式下保存位置属于光鸭账号，不能再用"与收藏账号相同"作为条件。
-    if (flashToGuangya.value) {
+    // 秒传（含本地目录模式）下保存位置属于光鸭账号，不能再用"与收藏账号相同"作为条件。
+    if (quarkFlashOn.value) {
       return (
         !!activeQuarkFavorite.value &&
         selectedFileCount.value > 0 &&
@@ -1912,6 +2017,10 @@ function selectDestination(accountID: number, accountName: string) {
 // 切换「秒传到光鸭」：保存位置所属账号变了，需要重新选择目录。
 function setFlashToGuangya(on: boolean) {
   if (provider.value !== "quark" || transferring.value) return;
+  // #region buei:quark ingest local dir
+  // 本地目录模式只能向光鸭入库，开关不可关闭。
+  if (!on && quarkInLocalMode.value) return;
+  // #endregion buei:quark ingest local dir
   if (on && !guangyaAccounts.value.length) {
     toast.info("请先在「存储管理」添加光鸭云盘账号");
     return;
@@ -1925,7 +2034,7 @@ function setFlashToGuangya(on: boolean) {
 function ensureDestination() {
   if (provider.value === "quark") {
     // #region buei:quark ingest flash to guangya
-    if (flashToGuangya.value) {
+    if (quarkFlashOn.value) {
       if (guangyaAccounts.value.some((account) => account.id === destination.value.accountId)) return;
       const firstGuangya = guangyaAccounts.value[0];
       if (firstGuangya) {
@@ -1955,7 +2064,7 @@ function openPicker() {
   if (interactionBusy.value) return;
   if (provider.value === "quark") {
     // #region buei:quark ingest flash to guangya
-    if (flashToGuangya.value) {
+    if (quarkFlashOn.value) {
       if (!guangyaAccounts.value.length) {
         toast.info("请先在「存储管理」添加光鸭云盘账号");
         return;
@@ -1988,7 +2097,7 @@ function onFolderResolved(payload: {
   if (
     provider.value === "quark" &&
     // #region buei:quark ingest flash to guangya
-    !flashToGuangya.value &&
+    !quarkFlashOn.value &&
     // #endregion buei:quark ingest flash to guangya
     payload.accountId !== activeQuarkFavorite.value?.account_id
   ) {
@@ -2002,7 +2111,7 @@ function onFolderResolved(payload: {
   }
   // #endregion buei:guangya magnet ingest
   // #region buei:quark ingest flash to guangya
-  if (provider.value === "quark" && flashToGuangya.value) {
+  if (provider.value === "quark" && quarkFlashOn.value) {
     if (!guangyaAccounts.value.some((account) => account.id === payload.accountId)) {
       toast.error("秒传目标必须是光鸭云盘账号");
       return;
@@ -2010,7 +2119,7 @@ function onFolderResolved(payload: {
   }
   // #endregion buei:quark ingest flash to guangya
   const accountName =
-    provider.value === "quark" && !flashToGuangya.value
+    provider.value === "quark" && !quarkFlashOn.value
       ? activeQuarkFavorite.value?.accountName || payload.accountName
       : payload.accountName;
   destination.value = {
@@ -2347,7 +2456,7 @@ function applyQuarkPreset(preset: QuarkIngestPreset | null, favorite: QuarkFavor
     dirs: Array.isArray(preset?.base_dirs) ? [...(preset?.base_dirs ?? [])] : [],
   };
   // #region buei:quark ingest flash to guangya
-  flashToGuangya.value = !!preset?.flash_to_guangya;
+  flashToGuangya.value = !!preset?.flash_to_guangya || quarkInLocalMode.value;
   if (flashToGuangya.value) {
     const flashAccount = guangyaAccounts.value.find(
       (account) => account.id === Number(preset?.flash_account_id || 0),
@@ -2424,7 +2533,21 @@ async function selectQuarkFavorite(favorite: QuarkFavoriteEntry) {
     path: "/",
     dirs: [],
   };
-  folderTitle.value = sanitizeFolderName(toHalfWidthBrackets(favorite.folder_name));
+  folderTitle.value = sanitizeFolderName(
+    toHalfWidthBrackets(
+      // #region buei:quark ingest local dir
+      String(favorite.local_dir || "").trim()
+        ? localDirBaseName(favorite.local_dir)
+        : // #endregion buei:quark ingest local dir
+          favorite.folder_name,
+    ),
+  );
+  // #region buei:quark ingest local dir
+  quarkLocalItems.value = [];
+  quarkLocalError.value = "";
+  quarkLocalLoading.value = false;
+  quarkLocalSeq += 1;
+  // #endregion buei:quark ingest local dir
   isSeries.value = true;
   season.value = 1;
   autoStrm.value = true;
@@ -2444,12 +2567,30 @@ async function selectQuarkFavorite(favorite: QuarkFavoriteEntry) {
   try {
     const [preset, listing] = await Promise.all([
       bueiQuarkIngestApi.preset(favorite.account_id, favorite.id).catch(() => null),
-      filesApi.list(favorite.account_id, favorite.folder_id, { forceRefresh: true }),
+      // #region buei:quark ingest local dir
+      // 本地目录模式不看网盘收藏文件夹。
+      String(favorite.local_dir || "").trim()
+        ? Promise.resolve({ parent_id: favorite.folder_id, items: [] })
+        : filesApi.list(favorite.account_id, favorite.folder_id, { forceRefresh: true }),
+      // #endregion buei:quark ingest local dir
     ]);
     if (seq !== quarkSourceSeq || activeQuarkFavorite.value?.id !== favorite.id) return;
     applyQuarkPreset(preset, favorite);
     quarkSourceItems.value = listing.items;
     void loadQuarkStaged();
+    // #region buei:quark ingest local dir
+    // 本地目录模式：固定只能秒传到光鸭（开关不可关闭）。
+    if (quarkInLocalMode.value) {
+      if (!flashToGuangya.value) {
+        flashToGuangya.value = true;
+        const flashAccount = guangyaAccounts.value[0];
+        if (flashAccount && !guangyaAccounts.value.some((a) => a.id === destination.value.accountId)) {
+          selectDestination(flashAccount.id, flashAccount.name);
+        }
+      }
+      void loadQuarkLocalFiles();
+    }
+    // #endregion buei:quark ingest local dir
   } catch (error) {
     if (seq !== quarkSourceSeq) return;
     quarkSourceItems.value = [];
@@ -2458,6 +2599,33 @@ async function selectQuarkFavorite(favorite: QuarkFavoriteEntry) {
     if (seq === quarkSourceSeq) quarkSourceLoading.value = false;
   }
 }
+
+// #region buei:quark ingest local dir
+async function loadQuarkLocalFiles() {
+  const favorite = activeQuarkFavorite.value;
+  const dir = quarkLocalDir.value;
+  if (!favorite || !dir) {
+    quarkLocalItems.value = [];
+    quarkLocalError.value = "";
+    return;
+  }
+  const seq = ++quarkLocalSeq;
+  quarkLocalLoading.value = true;
+  quarkLocalError.value = "";
+  try {
+    const res = await bueiQuarkIngestApi.localDirFiles(dir);
+    if (seq !== quarkLocalSeq || activeQuarkFavorite.value?.id !== favorite.id) return;
+    quarkLocalItems.value = res.items || [];
+  } catch (error) {
+    if (seq !== quarkLocalSeq) return;
+    quarkLocalItems.value = [];
+    quarkLocalError.value = getApiErrorMessage(error, "读取本地目录失败");
+  } finally {
+    if (seq === quarkLocalSeq) quarkLocalLoading.value = false;
+  }
+}
+
+// #endregion buei:quark ingest local dir
 
 async function loadQuarkStaged() {
   const favorite = activeQuarkFavorite.value;
@@ -2550,11 +2718,20 @@ async function deleteFavoriteFromEditor() {
 async function removeFavorite(favorite: UnifiedFavorite) {
   if (interactionBusy.value) return false;
   const isQuark = favorite.provider === "quark";
+  // #region buei:quark ingest local dir
+  // 本地目录模式的夸克收藏没有网盘收藏文件夹，只删收藏记录。
+  const quarkLocalFavorite =
+    isQuark && !String(quarkFavorites.value.find((item) => item.id === favorite.id)?.folder_id || "").trim();
+  // #endregion buei:quark ingest local dir
   const ok = await confirm({
-    title: isQuark ? "删除收藏和文件夹？" : "取消收藏？",
+    title: isQuark ? (quarkLocalFavorite ? "删除收藏？" : "删除收藏和文件夹？") : "取消收藏？",
     message: isQuark
-      ? `确定删除收藏「${favorite.title}」吗？会同时删除夸克「来自：分享」中的收藏文件夹及其内容。`
-      : `将移除「${favorite.title}」的收藏记录，不影响网盘文件和分享本身。`,
+      ? // #region buei:quark ingest local dir
+        quarkLocalFavorite
+        ? `确定删除收藏「${favorite.title}」吗？只移除收藏记录，本地文件不受影响。`
+        : `确定删除收藏「${favorite.title}」吗？会同时删除夸克「来自：分享」中的收藏文件夹及其内容。`
+      : // #endregion buei:quark ingest local dir
+        `将移除「${favorite.title}」的收藏记录，不影响网盘文件和分享本身。`,
     confirmText: "删除",
     cancelText: "保留",
     danger: true,
@@ -2616,6 +2793,11 @@ function resetFavoriteDialog() {
   favoriteQuarkFolderId.value = "";
   favoriteQuarkParentFolderId.value = "";
   favoriteQuarkFolderName.value = "";
+  // #region buei:quark ingest local dir
+  favoriteQuarkDirMode.value = "cloud";
+  favoriteQuarkLocalDir.value = "";
+  favoriteLocalDirPickerOpen.value = false;
+  // #endregion buei:quark ingest local dir
   favoriteFolderPickerOpen.value = false;
   // #region buei:ingest-update
   favoriteUpdateWeekday.value = INGEST_UPDATE_NONE;
@@ -2654,6 +2836,10 @@ function openEditQuarkFavorite(favorite: UnifiedFavorite) {
   favoriteQuarkFolderId.value = entry.folder_id;
   favoriteQuarkParentFolderId.value = entry.parent_folder_id;
   favoriteQuarkFolderName.value = entry.folder_name;
+  // #region buei:quark ingest local dir
+  favoriteQuarkLocalDir.value = entry.local_dir || "";
+  favoriteQuarkDirMode.value = entry.local_dir ? "local" : "cloud";
+  // #endregion buei:quark ingest local dir
   // #region buei:ingest custom title
   favoriteTitle.value = entry.title || "";
   // #endregion buei:ingest custom title
@@ -2791,23 +2977,25 @@ function onFavoriteProviderChange(value: string | number | boolean) {
   }
 }
 
-function onFavoriteQuarkAccountChange(value: string | number | boolean) {
-  favoriteQuarkAccountId.value = value ? Number(value) : null;
+function openFavoriteFolderPicker() {
+  if (!quarkAccounts.value.length) {
+    toast.info("请先在「存储管理」添加夸克云盘账号");
+    return;
+  }
+  if (!favoriteQuarkAccountId.value) favoriteQuarkAccountId.value = quarkAccounts.value[0]?.id ?? null;
+  favoriteFolderPickerOpen.value = true;
+}
+
+// 选择器里切换了账号：清空已选收藏文件夹并重新定位「来自：分享」。
+function onFavoriteQuarkAccountChange(next: number | string | boolean) {
+  if (!next || Number(next) === favoriteQuarkAccountId.value) return;
+  favoriteQuarkAccountId.value = Number(next);
   favoriteQuarkInbox.value = null;
   favoriteQuarkInboxAccountId.value = null;
-  favoriteQuarkInboxError.value = "";
   favoriteQuarkFolderId.value = "";
   favoriteQuarkParentFolderId.value = "";
   favoriteQuarkFolderName.value = "";
   void ensureFavoriteQuarkInbox();
-}
-
-function openFavoriteFolderPicker() {
-  if (!favoriteQuarkInbox.value) {
-    toast.info(favoriteQuarkInboxError.value || "请先加载夸克「来自：分享」");
-    return;
-  }
-  favoriteFolderPickerOpen.value = true;
 }
 
 function onFavoriteFolderResolved(payload: {
@@ -2818,6 +3006,8 @@ function onFavoriteFolderResolved(payload: {
   path: string;
   dirs?: string[];
 }) {
+  // 选择器里可能切换过账号：账号与收藏文件夹一起落定。
+  if (payload.accountId) favoriteQuarkAccountId.value = payload.accountId;
   favoriteQuarkFolderId.value = payload.parentId;
   favoriteQuarkParentFolderId.value = payload.parentDirId || favoriteQuarkInbox.value?.id || "";
   const name = payload.path.split("/").filter(Boolean).pop() || "";
@@ -2829,7 +3019,11 @@ function onFavoriteFolderResolved(payload: {
 async function submitFavorite() {
   if (favoriteSaving.value) return;
   const link = favoriteLink.value.trim();
-  if (!link) {
+  // #region buei:quark ingest local dir
+  // 夸克 + 本地目录模式不需要分享链接。
+  const quarkLocalOnly = favoriteProvider.value === "quark" && favoriteQuarkDirMode.value === "local";
+  if (!link && !quarkLocalOnly) {
+    // #endregion buei:quark ingest local dir
     favoriteError.value = "请填写分享链接";
     return;
   }
@@ -2957,16 +3151,28 @@ async function submitFavorite() {
       favoriteError.value = "请选择夸克账号";
       return;
     }
-    if (!favoriteQuarkFolderId.value || !favoriteQuarkFolderName.value) {
+    // #region buei:quark ingest local dir
+    const quarkLocalMode = favoriteQuarkDirMode.value === "local";
+    if (quarkLocalMode) {
+      if (!favoriteQuarkLocalDir.value.trim()) {
+        favoriteError.value = "请选择本地目录";
+        return;
+      }
+    } else if (!favoriteQuarkFolderId.value || !favoriteQuarkFolderName.value) {
+      // #endregion buei:quark ingest local dir
       favoriteError.value = "请选择「来自：分享」下的收藏文件夹";
       return;
     }
     const payload = {
       account_id: accountId,
-      link,
-      folder_id: favoriteQuarkFolderId.value,
-      parent_folder_id: favoriteQuarkParentFolderId.value,
-      folder_name: favoriteQuarkFolderName.value,
+      // #region buei:quark ingest local dir
+      // 本地目录模式没有链接与收藏文件夹；网盘目录模式保持原有逻辑。
+      link: quarkLocalMode ? "" : link,
+      folder_id: quarkLocalMode ? "" : favoriteQuarkFolderId.value,
+      parent_folder_id: quarkLocalMode ? "" : favoriteQuarkParentFolderId.value,
+      folder_name: quarkLocalMode ? "" : favoriteQuarkFolderName.value,
+      local_dir: quarkLocalMode ? favoriteQuarkLocalDir.value.trim() : "",
+      // #endregion buei:quark ingest local dir
       // #region buei:ingest-update
       ...favoriteUpdatePayload(),
       // #endregion buei:ingest-update
@@ -3230,6 +3436,12 @@ async function refreshCurrentFolder() {
   // #endregion buei:xunlei-share-flash
   if (provider.value === "quark") {
     anchorIndex.value = -1;
+    // #region buei:quark ingest local dir
+    if (quarkInLocalMode.value) {
+      await loadQuarkLocalFiles();
+      return;
+    }
+    // #endregion buei:quark ingest local dir
     await refreshQuarkFavoriteFiles();
     return;
   }
@@ -3586,7 +3798,7 @@ function submitQuarkTransfer() {
     return;
   }
   // #region buei:quark ingest flash to guangya
-  if (flashToGuangya.value) {
+  if (quarkFlashOn.value) {
     if (!destination.value.accountId) {
       toast.info("请选择秒传目标光鸭账号内的保存位置");
       return;
@@ -3616,6 +3828,9 @@ function submitQuarkTransfer() {
     originalName: item.name,
     newName: renamedNameFor(item),
     isDir: false,
+    // #region buei:quark ingest local dir
+    localPath: quarkInLocalMode.value ? item.id : "",
+    // #endregion buei:quark ingest local dir
   }));
   const renameRules = renameReplaceRules.value
     .filter((rule) => !!rule.find)
@@ -3653,8 +3868,12 @@ function submitQuarkTransfer() {
     quarkSourceFolderParentId: favorite.parent_folder_id,
     quarkSourceFolderName: favorite.folder_name,
     // #region buei:quark ingest flash to guangya
-    flashToGuangya: flashToGuangya.value,
-    flashAccountId: flashToGuangya.value ? destination.value.accountId : 0,
+    flashToGuangya: quarkFlashOn.value,
+    flashAccountId: quarkFlashOn.value ? destination.value.accountId : 0,
+    // #region buei:quark ingest local dir
+    useLocalDir: quarkInLocalMode.value,
+    localDir: quarkInLocalMode.value ? quarkLocalDir.value : "",
+    // #endregion buei:quark ingest local dir
     // #endregion buei:quark ingest flash to guangya
   };
   transferDone.value = false;
@@ -3714,6 +3933,10 @@ const transferDownloadRows = computed<TransferDownloadRow[]>(() => {
   if (!pending?.flashToGuangya) return [];
   // 秒传未命中后改普传：文件已在本地，不再有下载与秒传阶段。
   const uploadOnly = pending.normalUpload === true;
+  // #region buei:quark ingest local dir
+  // 本地目录模式：文件已经在本地目录里，没有下载步骤。
+  const localReady = pending.useLocalDir === true;
+  // #endregion buei:quark ingest local dir
   return pending.files.map((file) => {
     const state = transferFiles.value[file.fileId];
     const stage = state?.stage || "queued";
@@ -3734,7 +3957,7 @@ const transferDownloadRows = computed<TransferDownloadRow[]>(() => {
       percent = Math.min(100, Math.max(0, Math.round((downloaded / total) * 100)));
     }
 
-    let detail = uploadOnly ? "等待上传" : "等待下载";
+    let detail = uploadOnly ? "等待上传" : localReady ? "等待秒传" : "等待下载";
     if (stage === "flashed") {
       detail = "已秒传";
     } else if (stage === "uploaded") {
@@ -3742,7 +3965,7 @@ const transferDownloadRows = computed<TransferDownloadRow[]>(() => {
     } else if (stage === "failed") {
       detail = state?.message || "入库失败";
     } else if (stage === "downloaded") {
-      detail = uploadOnly ? "等待上传" : "100% · 等待秒传";
+      detail = uploadOnly ? "等待上传" : localReady ? "等待秒传" : "100% · 等待秒传";
     } else if (stage === "uploading") {
       const parts: string[] = [];
       if (total > 0) {
@@ -3932,6 +4155,9 @@ async function confirmTransfer() {
         original_name: file.originalName,
         new_name: file.newName,
         is_dir: file.isDir,
+        // #region buei:quark ingest local dir
+        ...(pending.useLocalDir ? { local_path: file.localPath || "" } : {}),
+        // #endregion buei:quark ingest local dir
       })),
       browse_path: pending.browsePath,
       rename_replace: {
@@ -4037,6 +4263,12 @@ async function refreshQuarkAfterIngest() {
   const current = quarkFavorites.value.find((item) => item.id === favorite.id);
   if (current) {
     activeQuarkFavorite.value = current;
+    // #region buei:quark ingest local dir
+    if (quarkInLocalMode.value) {
+      await loadQuarkLocalFiles();
+      return;
+    }
+    // #endregion buei:quark ingest local dir
     await refreshQuarkFavoriteFiles();
   }
 }
@@ -4141,7 +4373,11 @@ async function confirmXunleiTransfer(pending: PendingTransfer) {
 // #endregion buei:xunlei-share-flash
 
 async function confirmQuarkTransfer(pending: PendingTransfer) {
-  if (!pending.quarkFavoriteId || !pending.quarkAccountId || !pending.quarkSourceParentId) return;
+  if (!pending.quarkFavoriteId || !pending.quarkAccountId) return;
+  // #region buei:quark ingest local dir
+  // 本地目录模式没有夸克收藏文件夹。
+  if (!pending.useLocalDir && !pending.quarkSourceParentId) return;
+  // #endregion buei:quark ingest local dir
   transferring.value = true;
   transferPhase.value = "transfer";
   // #region buei:quark ingest flash to guangya
@@ -4157,7 +4393,7 @@ async function confirmQuarkTransfer(pending: PendingTransfer) {
       // 源账号始终是收藏所属的夸克账号；秒传模式下 base 指向光鸭账号。
       account_id: pending.quarkAccountId || pending.base.accountId,
       favorite_id: pending.quarkFavoriteId,
-      source_parent_id: pending.quarkSourceParentId,
+      source_parent_id: pending.quarkSourceParentId || "",
       source_folder_parent_id: pending.quarkSourceFolderParentId || "",
       source_folder_name: pending.quarkSourceFolderName || "",
       file_ids: pending.files.map((file) => file.fileId),
@@ -4195,6 +4431,10 @@ async function confirmQuarkTransfer(pending: PendingTransfer) {
       flash_to_guangya: pending.flashToGuangya === true,
       flash_account_id: pending.flashToGuangya ? pending.flashAccountId || 0 : 0,
       normal_upload: pending.flashToGuangya === true && pending.normalUpload === true,
+      // #region buei:quark ingest local dir
+      use_local_dir: pending.useLocalDir === true,
+      local_dir: pending.useLocalDir ? pending.localDir || "" : "",
+      // #endregion buei:quark ingest local dir
       // #endregion buei:quark ingest flash to guangya
     };
     const res = await bueiQuarkIngestApi.transfer(payload);
@@ -4558,7 +4798,7 @@ onBeforeUnmount(() => {
               <SvgIcon name="rotate" :size="13" />
               刷新
             </button>
-            <template v-if="provider === 'quark'">
+            <template v-if="provider === 'quark' && !quarkInLocalMode">
               <button
                 type="button"
                 class="gys__discard"
@@ -4854,16 +5094,23 @@ onBeforeUnmount(() => {
               >
                 <span class="gys__switch-text">
                   <span class="gys__switch-title">秒传到光鸭</span>
-                  <span class="gys__switch-desc">先下载到服务器，再仅秒传入库到光鸭</span>
+                  <span class="gys__switch-desc">
+                    {{
+                      quarkInLocalMode
+                        ? "本地目录模式只能向光鸭入库（固定开启）"
+                        : "先下载到服务器，再仅秒传入库到光鸭"
+                    }}
+                  </span>
                 </span>
                 <button
                   type="button"
                   class="gys__switch"
-                  :class="{ 'is-on': flashToGuangya }"
+                  :class="{ 'is-on': quarkFlashOn }"
                   role="switch"
-                  :aria-checked="flashToGuangya"
+                  :aria-checked="quarkFlashOn"
                   aria-label="秒传到光鸭"
-                  :disabled="transferring"
+                  :disabled="transferring || quarkInLocalMode"
+                  :title="quarkInLocalMode ? '本地目录模式只能向光鸭入库' : undefined"
                   @click="setFlashToGuangya(!flashToGuangya)"
                 >
                   <span class="gys__switch-knob" />
@@ -4875,7 +5122,7 @@ onBeforeUnmount(() => {
                 :display="destinationDisplay"
                 :placeholder="
                   provider === 'quark'
-                    ? flashToGuangya
+                    ? quarkFlashOn
                       ? '选择光鸭账号内的目录'
                       : '选择当前夸克账号内的目录'
                     : '选择入库账号和目录'
@@ -5365,7 +5612,10 @@ onBeforeUnmount(() => {
     @close="closeFavoriteDialog"
   >
     <div class="gys__fav-editor">
-      <label class="gys__editor-field">
+      <!-- #region buei:quark ingest local dir -->
+      <!-- 夸克 + 本地目录模式不需要分享链接 -->
+      <label v-if="!(favoriteProvider === 'quark' && favoriteQuarkDirMode === 'local')" class="gys__editor-field">
+        <!-- #endregion buei:quark ingest local dir -->
         <span>分享链接</span>
         <input
           v-model="favoriteLink"
@@ -5384,7 +5634,13 @@ onBeforeUnmount(() => {
           type="text"
           maxlength="120"
           :disabled="favoriteSaving"
-          :placeholder="favoriteProvider === 'quark' ? '留空则使用收藏文件夹名' : '留空则使用分享标题'"
+          :placeholder="
+            favoriteProvider === 'quark'
+              ? favoriteQuarkDirMode === 'local'
+                ? '留空则使用本地目录名'
+                : '留空则使用收藏文件夹名'
+              : '留空则使用分享标题'
+          "
         />
         <small>非必填，填写后收藏列表按此标题显示</small>
       </label>
@@ -5463,34 +5719,79 @@ onBeforeUnmount(() => {
       <!-- #endregion buei:guangya magnet ingest -->
 
       <template v-if="favoriteProvider === 'quark'">
-        <label class="gys__editor-field">
-          <span>夸克账号</span>
-          <AppSelect
-            :model-value="favoriteQuarkAccountId"
-            :options="favoriteQuarkAccountOptions"
-            placeholder="选择夸克账号"
-            :disabled="favoriteSaving || !quarkAccounts.length"
-            @update:model-value="onFavoriteQuarkAccountChange"
-          />
-        </label>
+        <!-- #region buei:quark ingest local dir -->
+        <!-- 目录来源二选一：网盘目录（来自：分享下的收藏文件夹）或本地目录（已自行下载好文件） -->
         <div class="gys__editor-field">
-          <span>收藏文件夹</span>
-          <button
-            type="button"
-            class="gys__editor-folder"
-            :disabled="favoriteSaving || !favoriteQuarkInbox"
-            @click="openFavoriteFolderPicker"
-          >
-            <SvgIcon name="hand-folder" :size="14" />
-            <span :class="{ 'is-placeholder': !favoriteQuarkFolderName }">
-              {{ favoriteQuarkFolderName || "选择「来自：分享」下的文件夹" }}
-            </span>
-            <span class="gys__editor-folder-action">选择</span>
-          </button>
+          <span>目录来源</span>
+          <div class="gys__modetabs">
+            <button
+              type="button"
+              class="gys__modetab"
+              :class="{ 'is-active': favoriteQuarkDirMode === 'cloud' }"
+              :disabled="favoriteSaving"
+              @click="favoriteQuarkDirMode = 'cloud'"
+            >
+              <SvgIcon name="hand-cloud" :size="13" />
+              网盘目录
+            </button>
+            <button
+              type="button"
+              class="gys__modetab"
+              :class="{ 'is-active': favoriteQuarkDirMode === 'local' }"
+              :disabled="favoriteSaving"
+              @click="favoriteQuarkDirMode = 'local'"
+            >
+              <SvgIcon name="folder" :size="13" />
+              本地目录
+            </button>
+          </div>
+          <small v-if="favoriteQuarkDirMode === 'local'">
+            直接从该本地目录读取已下载好的文件秒传入库（只入库到光鸭，跳过下载）
+          </small>
+          <small v-else>入库时把「来自：分享」里收藏文件夹中勾选的文件移入保存位置</small>
+        </div>
+        <!-- 网盘目录：夸克账号 + 收藏文件夹 合并为同一个选择器（与保存位置一致） -->
+        <div v-if="favoriteQuarkDirMode === 'cloud'" class="gys__editor-field">
+          <span>夸克账号与收藏文件夹</span>
+          <AccountFolderField
+            :display="favoriteQuarkFolderDisplay"
+            placeholder="点击选择夸克账号和收藏文件夹"
+            browse-label="选择"
+            :title="favoriteQuarkFolderDisplay || '选择夸克账号和收藏文件夹'"
+            @browse="openFavoriteFolderPicker"
+          />
           <small v-if="favoriteQuarkInboxLoading">正在读取「来自：分享」…</small>
           <small v-else-if="favoriteQuarkInboxError" class="is-error">{{ favoriteQuarkInboxError }}</small>
           <small v-else>链接仅用于记录，不会解析夸克分享内容。</small>
         </div>
+        <div v-else class="gys__editor-field">
+          <span>本地目录</span>
+          <div class="gys__editor-localdir">
+            <button
+              type="button"
+              class="gys__editor-folder"
+              :disabled="favoriteSaving"
+              @click="favoriteLocalDirPickerOpen = true"
+            >
+              <SvgIcon name="hand-folder" :size="14" />
+              <span :class="{ 'is-placeholder': !favoriteQuarkLocalDir }">
+                {{ favoriteQuarkLocalDir || "选择已下载好文件的本地目录" }}
+              </span>
+              <span class="gys__editor-folder-action">选择</span>
+            </button>
+            <button
+              v-if="favoriteQuarkLocalDir"
+              type="button"
+              class="gys__editor-localdir-clear"
+              title="清除本地目录"
+              :disabled="favoriteSaving"
+              @click="favoriteQuarkLocalDir = ''"
+            >
+              <SvgIcon name="xmark" :size="12" />
+            </button>
+          </div>
+        </div>
+        <!-- #endregion buei:quark ingest local dir -->
       </template>
 
       <!-- #region buei:ingest-update -->
@@ -5551,7 +5852,11 @@ onBeforeUnmount(() => {
       <AppButton
         variant="primary"
         :loading="favoriteSaving"
-        :disabled="(favoriteProvider === 'quark' && !favoriteQuarkFolderId) || (favoriteIsMagnet && !isMagnetLink(favoriteLink))"
+        :disabled="
+          (favoriteProvider === 'quark' &&
+            !(favoriteQuarkDirMode === 'local' ? favoriteQuarkLocalDir : favoriteQuarkFolderId)) ||
+          (favoriteIsMagnet && !isMagnetLink(favoriteLink))
+        "
         @click="submitFavorite"
       >
         {{
@@ -5567,17 +5872,34 @@ onBeforeUnmount(() => {
     </template>
   </AppModal>
 
+  <!-- #region buei:quark ingest local dir -->
+  <LocalDirBrowserModal
+    :open="favoriteLocalDirPickerOpen"
+    :initial-path="favoriteQuarkLocalDir"
+    title="选择本地目录"
+    confirm-text="选择当前目录"
+    @close="favoriteLocalDirPickerOpen = false"
+    @select="
+      (path) => {
+        favoriteQuarkLocalDir = path;
+        favoriteLocalDirPickerOpen = false;
+      }
+    "
+  />
+  <!-- #endregion buei:quark ingest local dir -->
   <FolderPickerModal
     :open="favoriteFolderPickerOpen"
     nested
+    selectable-account
+    :accounts="quarkAccounts"
     :account-id="favoriteQuarkAccountId"
-    :accounts="[]"
-    :root-anchor="favoriteQuarkInbox ? { parentId: favoriteQuarkInbox.id, path: `/${favoriteQuarkInbox.name}`, label: favoriteQuarkInbox.name } : undefined"
+    :root-anchor="favoriteFolderRootAnchor"
     allow-create-folder
     title="选择收藏文件夹"
     confirm-text="使用当前文件夹"
     @close="favoriteFolderPickerOpen = false"
     @resolve="onFavoriteFolderResolved"
+    @change-account="onFavoriteQuarkAccountChange"
   />
 
   <FolderPickerModal
@@ -5796,6 +6118,103 @@ onBeforeUnmount(() => {
 
 /* #region buei:quark-favorite-path */
 /* 夸克收藏文件夹路径：只展示、不可点，超长省略 */
+/* #region buei:quark ingest local dir */
+/* 夸克收藏的源文件来源切换：网盘目录 / 本地目录 */
+.gys__srctabs {
+  display: flex;
+  gap: 6px;
+  flex: 0 0 auto;
+  padding: 0 0 6px;
+}
+
+.gys__srctab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 16px;
+  cursor: pointer;
+}
+
+.gys__srctab:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.gys__srctab.is-active {
+  border-color: var(--primary);
+  color: var(--primary);
+  background: var(--primary-soft, var(--surface-hover));
+}
+
+/* 收藏弹窗：目录来源二选一 */
+.gys__modetabs {
+  display: flex;
+  gap: 6px;
+}
+
+.gys__modetab {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 34px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.gys__modetab:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.gys__modetab.is-active {
+  border-color: var(--primary);
+  color: var(--primary);
+  background: var(--primary-soft, var(--surface-hover));
+}
+
+/* 收藏弹窗：本地目录选择行 */
+.gys__editor-localdir {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.gys__editor-localdir .gys__editor-folder {
+  flex: 1;
+  min-width: 0;
+}
+
+.gys__editor-localdir-clear {
+  flex: 0 0 auto;
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 34px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.gys__editor-localdir-clear:hover {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+/* #endregion buei:quark ingest local dir */
+
 .gys__favpath {
   display: flex;
   align-items: center;

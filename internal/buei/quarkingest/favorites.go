@@ -2,6 +2,7 @@ package quarkingest
 
 import (
 	"context"
+	"path/filepath"
 	"strings"
 
 	"litepan/internal/domain"
@@ -14,6 +15,11 @@ type FavoriteInput struct {
 	FolderID       string
 	ParentFolderID string
 	FolderName     string
+	// #region buei:quark ingest local dir
+	// LocalDir 非空表示该收藏为「本地目录」模式：直接从本地目录读取已下载好的文件，
+	// 只能秒传到光鸭；此时链接与收藏文件夹都可以为空。
+	LocalDir string
+	// #endregion buei:quark ingest local dir
 	// UpdateSchedule 是收藏的更新时间设置（只用于在收藏打开时提示更新节奏）。
 	UpdateSchedule domain.IngestUpdateSchedule
 }
@@ -74,6 +80,15 @@ func (s *Service) RenameFavorite(ctx context.Context, id int64, title string) er
 	return s.favorites.UpdateTitle(ctx, id, sanitizeFolderName(title))
 }
 
+// normalizeLocalDir 规整本地目录：去首尾空格；必须为绝对路径，空字符串表示清除。
+func normalizeLocalDir(raw string) string {
+	dir := strings.TrimSpace(raw)
+	if dir == "" {
+		return ""
+	}
+	return filepath.Clean(dir)
+}
+
 // DeleteFavorite 删除收藏，并一并删除「来自：分享」中对应的收藏文件夹。
 func (s *Service) DeleteFavorite(ctx context.Context, id, accountID int64) error {
 	if s == nil || s.favorites == nil {
@@ -105,6 +120,16 @@ func (s *Service) DeleteFavorite(ctx context.Context, id, accountID int64) error
 	if s.files == nil {
 		return domain.Errorf(domain.CodeInternal, "文件服务未初始化")
 	}
+	// #region buei:quark ingest local dir
+	// 本地目录模式没有夸克收藏文件夹，直接删收藏记录。
+	if strings.TrimSpace(favorite.FolderID) == "" {
+		if err := s.favorites.Delete(ctx, id, accountID); err != nil {
+			return err
+		}
+		s.logger().Info("已删除夸克入库收藏（本地目录）", "account_id", accountID, "favorite_id", id, "local_dir", favorite.LocalDir)
+		return nil
+	}
+	// #endregion buei:quark ingest local dir
 	if err := s.files.DeleteFiles(ctx, accountID, []string{favorite.FolderID}, favorite.ParentFolderID); err != nil {
 		// 收藏文件夹可能已被用户手动删除，此时网盘接口报错也应忽略，继续删除收藏记录。
 		if appErr, ok := domain.AsAppError(err); ok && appErr.Code == domain.CodeNotFound {
@@ -167,17 +192,25 @@ func (s *Service) validateQuarkAccount(ctx context.Context, accountID int64) err
 
 func normalizeFavorite(in FavoriteInput) (*domain.QuarkIngestFavorite, error) {
 	link := strings.TrimSpace(in.Link)
-	if link == "" {
-		return nil, domain.Errorf(domain.CodeValidation, "收藏链接不能为空")
-	}
 	folderID := strings.TrimSpace(in.FolderID)
-	if folderID == "" {
-		return nil, domain.Errorf(domain.CodeValidation, "请选择收藏文件夹")
-	}
 	folderName := strings.TrimSpace(in.FolderName)
-	if folderName == "" {
-		return nil, domain.Errorf(domain.CodeValidation, "收藏文件夹名称不能为空")
+	// #region buei:quark ingest local dir
+	// 本地目录模式（与网盘目录二选一）：不需要链接与收藏文件夹。
+	localDir := normalizeLocalDir(in.LocalDir)
+	if localDir == "" {
+		// #endregion buei:quark ingest local dir
+		if link == "" {
+			return nil, domain.Errorf(domain.CodeValidation, "收藏链接不能为空")
+		}
+		if folderID == "" {
+			return nil, domain.Errorf(domain.CodeValidation, "请选择收藏文件夹")
+		}
+		if folderName == "" {
+			return nil, domain.Errorf(domain.CodeValidation, "收藏文件夹名称不能为空")
+		}
+		// #region buei:quark ingest local dir
 	}
+	// #endregion buei:quark ingest local dir
 	schedule, err := in.UpdateSchedule.Normalize()
 	if err != nil {
 		return nil, err
@@ -188,6 +221,9 @@ func normalizeFavorite(in FavoriteInput) (*domain.QuarkIngestFavorite, error) {
 		FolderID:       folderID,
 		ParentFolderID: strings.TrimSpace(in.ParentFolderID),
 		FolderName:     folderName,
+		// #region buei:quark ingest local dir
+		LocalDir: localDir,
+		// #endregion buei:quark ingest local dir
 		UpdateSchedule: schedule,
 	}, nil
 }

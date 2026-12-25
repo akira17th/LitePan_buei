@@ -156,12 +156,19 @@ func (h *Handler) bueiQuarkIngestTransfer(w http.ResponseWriter, r *http.Request
 		FlashAccountID int64 `json:"flash_account_id"`
 		// NormalUpload 为 true 时跳过秒传，改用普通上传（秒传未命中后的「普传到光鸭」）。
 		NormalUpload bool `json:"normal_upload"`
+		// #region buei:quark ingest local dir
+		// UseLocalDir 为 true 时不做下载，直接用本地目录里已下载好的文件秒传入库。
+		UseLocalDir bool   `json:"use_local_dir"`
+		LocalDir    string `json:"local_dir"`
+		// #endregion buei:quark ingest local dir
 		// #endregion buei:quark ingest flash to guangya
 		Files []struct {
 			FileID       string `json:"file_id"`
 			OriginalName string `json:"original_name"`
 			NewName      string `json:"new_name"`
 			IsDir        bool   `json:"is_dir"`
+			// buei:quark ingest local dir —— 本地目录模式下的文件绝对路径。
+			LocalPath string `json:"local_path"`
 		} `json:"files"`
 		RenameReplace *struct {
 			Enabled     bool   `json:"enabled"`
@@ -184,6 +191,8 @@ func (h *Handler) bueiQuarkIngestTransfer(w http.ResponseWriter, r *http.Request
 			OriginalName: file.OriginalName,
 			NewName:      file.NewName,
 			IsDir:        file.IsDir,
+			// buei:quark ingest local dir
+			LocalPath: file.LocalPath,
 		})
 	}
 	var renameReplace *quarkingest.RenameReplace
@@ -227,6 +236,10 @@ func (h *Handler) bueiQuarkIngestTransfer(w http.ResponseWriter, r *http.Request
 		FlashToGuangya: in.FlashToGuangya,
 		FlashAccountID: in.FlashAccountID,
 		NormalUpload:   in.NormalUpload,
+		// #region buei:quark ingest local dir
+		UseLocalDir: in.UseLocalDir,
+		LocalDir:    in.LocalDir,
+		// #endregion buei:quark ingest local dir
 		// #endregion buei:quark ingest flash to guangya
 	})
 	if err != nil {
@@ -339,8 +352,11 @@ type bueiQuarkIngestFavoriteDTO struct {
 	ParentFolderID string `json:"parent_folder_id"`
 	FolderName     string `json:"folder_name"`
 	Title          string `json:"title"`
-	CreatedAt      string `json:"created_at,omitempty"`
-	UpdatedAt      string `json:"updated_at,omitempty"`
+	// #region buei:quark ingest local dir
+	LocalDir string `json:"local_dir"`
+	// #endregion buei:quark ingest local dir
+	CreatedAt string `json:"created_at,omitempty"`
+	UpdatedAt string `json:"updated_at,omitempty"`
 	// #region buei:ingest-update
 	// 收藏的更新时间：-1 表示不设置，0 每天，1–7 周一–周日。
 	UpdateWeekday int `json:"update_weekday"`
@@ -355,6 +371,10 @@ type bueiQuarkIngestFavoriteBody struct {
 	FolderID       string `json:"folder_id"`
 	ParentFolderID string `json:"parent_folder_id"`
 	FolderName     string `json:"folder_name"`
+	// #region buei:quark ingest local dir
+	// LocalDir 非空即「本地目录」模式（与网盘目录二选一）。
+	LocalDir string `json:"local_dir"`
+	// #endregion buei:quark ingest local dir
 	// #region buei:ingest-update
 	// 收藏的更新时间；不传 update_weekday 表示不设置。
 	UpdateWeekday *int `json:"update_weekday"`
@@ -390,8 +410,10 @@ func bueiQuarkIngestFavoriteToDTO(favorite *domain.QuarkIngestFavorite) *bueiQua
 		ParentFolderID: favorite.ParentFolderID,
 		FolderName:     favorite.FolderName,
 		Title:          favorite.Title,
-		CreatedAt:      FormatAPITime(favorite.CreatedAt),
-		UpdatedAt:      FormatAPITime(favorite.UpdatedAt),
+		// buei:quark ingest local dir
+		LocalDir:  favorite.LocalDir,
+		CreatedAt: FormatAPITime(favorite.CreatedAt),
+		UpdatedAt: FormatAPITime(favorite.UpdatedAt),
 		// #region buei:ingest-update
 		UpdateWeekday: favorite.UpdateSchedule.Weekday,
 		UpdateHour:    favorite.UpdateSchedule.Hour,
@@ -436,6 +458,8 @@ func (h *Handler) bueiQuarkIngestFavoriteCreate(w http.ResponseWriter, r *http.R
 		FolderID:       body.FolderID,
 		ParentFolderID: body.ParentFolderID,
 		FolderName:     body.FolderName,
+		// buei:quark ingest local dir
+		LocalDir:       body.LocalDir,
 		UpdateSchedule: bueiQuarkIngestFavoriteSchedule(body),
 	})
 	if err != nil {
@@ -465,6 +489,8 @@ func (h *Handler) bueiQuarkIngestFavoriteUpdate(w http.ResponseWriter, r *http.R
 		FolderID:       body.FolderID,
 		ParentFolderID: body.ParentFolderID,
 		FolderName:     body.FolderName,
+		// buei:quark ingest local dir
+		LocalDir:       body.LocalDir,
 		UpdateSchedule: bueiQuarkIngestFavoriteSchedule(body),
 	})
 	if err != nil {
@@ -497,6 +523,23 @@ func (h *Handler) bueiQuarkIngestFavoriteRename(w http.ResponseWriter, r *http.R
 	}
 	writeOK(w, map[string]any{"saved": true})
 }
+
+// #region buei:quark ingest local dir
+// bueiQuarkIngestLocalDirFiles 列出本地目录里的文件（直接作为源文件表格数据）。
+func (h *Handler) bueiQuarkIngestLocalDirFiles(w http.ResponseWriter, r *http.Request) {
+	if !ensureServiceReady(w, h.buei.QuarkIngest != nil) {
+		return
+	}
+	dir := strings.TrimSpace(r.URL.Query().Get("dir"))
+	items, err := h.buei.QuarkIngest.ListLocalDirFiles(dir)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeOK(w, map[string]any{"items": items, "dir": dir})
+}
+
+// #endregion buei:quark ingest local dir
 
 func (h *Handler) bueiQuarkIngestFavoriteDelete(w http.ResponseWriter, r *http.Request) {
 	if !ensureServiceReady(w, h.buei.QuarkIngest != nil) {

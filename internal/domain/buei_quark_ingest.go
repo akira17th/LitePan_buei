@@ -14,7 +14,9 @@ type QuarkIngestFavorite struct {
 	ParentFolderID string
 	FolderName     string
 	// Title 是用户手写的收藏标题（可空，空则显示 FolderName）。
-	Title     string
+	Title string
+	// LocalDir 是用户指定的本地目录（已自行下载好的文件）；非空时可直接从该目录秒传入库。
+	LocalDir  string
 	CreatedAt time.Time
 	UpdatedAt time.Time
 	// UpdateSchedule 是用户在收藏弹窗里设置的更新时间（仅用于展示更新节奏）。

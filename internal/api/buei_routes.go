@@ -77,6 +77,8 @@ func (h *Handler) registerBueiRoutes(r chi.Router) {
 		r.Put("/favorites/{id}", h.bueiQuarkIngestFavoriteUpdate)
 		// buei:ingest custom title —— 收藏标题手动填写（不影响收藏文件夹）。
 		r.Put("/favorites/{id}/title", h.bueiQuarkIngestFavoriteRename)
+		// buei:quark ingest local dir —— 本地目录模式（与网盘目录二选一）的文件列表
+		r.Get("/local-dir/files", h.bueiQuarkIngestLocalDirFiles)
 		r.Delete("/favorites/{id}", h.bueiQuarkIngestFavoriteDelete)
 		r.Post("/flatten", h.bueiQuarkIngestFlatten)
 		r.Post("/transfer", h.bueiQuarkIngestTransfer)
