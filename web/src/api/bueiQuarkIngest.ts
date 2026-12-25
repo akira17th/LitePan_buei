@@ -248,6 +248,9 @@ export const bueiQuarkIngestApi = {
       account_id: accountId,
       favorite_id: favoriteId,
     }),
+  // 本地目录模式：删除本地目录里勾选的条目。
+  localDirDelete: (dir: string, names: string[]) =>
+    http.post<{ deleted: number }>("/admin/tools/quark-ingest/local-dir/delete", { dir, names }),
   // 入库本身可能包含大量文件移动与重命名；秒传到光鸭还要下载文件，给足超时。
   transfer: (payload: QuarkIngestPayload, signal?: AbortSignal) =>
     http.postWithTimeout<QuarkIngestResult>(

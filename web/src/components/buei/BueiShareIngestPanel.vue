@@ -245,6 +245,9 @@ function clampUpdateMinute() {
 // #endregion buei:ingest-update
 const quarkFlattening = ref(false);
 const quarkDeleting = ref(false);
+// #region buei:quark ingest local dir
+const quarkLocalDeleting = ref(false);
+// #endregion buei:quark ingest local dir
 
 // 当前目录与按目录缓存的子项；只加载用户实际进入的文件夹。
 const pathStack = ref<FolderCrumb[]>([{ id: "", name: "全部文件", path: "" }]);
@@ -3580,6 +3583,33 @@ async function deleteQuarkSelectedFiles() {
   }
 }
 
+// #region buei:quark ingest local dir
+// 删除本地目录里勾选的条目（只删本地文件，不动光鸭网盘）。
+async function deleteQuarkLocalSelectedFiles() {
+  const dir = quarkLocalDir.value;
+  const files = selectedFiles.value;
+  if (!dir || !files.length || interactionBusy.value) return;
+  const ok = await confirm({
+    title: "确认删除本地文件",
+    message: `确定要删除本地目录里的 ${files.length} 个文件吗？删除后无法恢复。`,
+    confirmText: "删除",
+    danger: true,
+  }).catch(() => false);
+  if (!ok) return;
+  quarkLocalDeleting.value = true;
+  try {
+    await bueiQuarkIngestApi.localDirDelete(dir, files.map((file) => file.name));
+    clearSelection();
+    toast.success(`已删除本地文件 ${files.length} 个`);
+    await loadQuarkLocalFiles();
+  } catch (error) {
+    toast.error(getApiErrorMessage(error, "删除本地文件失败"));
+  } finally {
+    quarkLocalDeleting.value = false;
+  }
+}
+// #endregion buei:quark ingest local dir
+
 // 手动把勾选的文件标记为已入库（不动网盘，只写收藏的入库历史）。
 async function markTransferredSelected() {
   if (!result.value || marking.value || transferring.value) return;
@@ -4820,6 +4850,19 @@ onBeforeUnmount(() => {
                 {{ quarkDeleting ? "删除中…" : "删除" }}
               </button>
             </template>
+            <!-- #region buei:quark ingest local dir -->
+            <button
+              v-else-if="quarkInLocalMode"
+              type="button"
+              class="gys__discard"
+              title="删除本地目录里勾选的文件"
+              :disabled="!selectedFileCount || interactionBusy"
+              @click="deleteQuarkLocalSelectedFiles"
+            >
+              <SvgIcon name="trash" :size="13" />
+              {{ quarkLocalDeleting ? "删除中…" : "删除" }}
+            </button>
+            <!-- #endregion buei:quark ingest local dir -->
             <template v-else>
               <button
                 type="button"

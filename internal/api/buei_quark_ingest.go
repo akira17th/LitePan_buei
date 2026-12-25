@@ -539,6 +539,31 @@ func (h *Handler) bueiQuarkIngestLocalDirFiles(w http.ResponseWriter, r *http.Re
 	writeOK(w, map[string]any{"items": items, "dir": dir})
 }
 
+// bueiQuarkIngestLocalDirDelete 删除本地目录里勾选的条目。
+func (h *Handler) bueiQuarkIngestLocalDirDelete(w http.ResponseWriter, r *http.Request) {
+	if !ensureServiceReady(w, h.buei.QuarkIngest != nil) {
+		return
+	}
+	var in struct {
+		Dir   string   `json:"dir"`
+		Names []string `json:"names"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeErr(w, err)
+		return
+	}
+	if len(in.Names) == 0 {
+		writeErr(w, domain.Errorf(domain.CodeValidation, "请先勾选要删除的文件"))
+		return
+	}
+	deleted, err := h.buei.QuarkIngest.DeleteLocalDirFiles(in.Dir, in.Names)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeOK(w, map[string]any{"deleted": deleted})
+}
+
 // #endregion buei:quark ingest local dir
 
 func (h *Handler) bueiQuarkIngestFavoriteDelete(w http.ResponseWriter, r *http.Request) {

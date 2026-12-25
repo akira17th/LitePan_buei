@@ -79,6 +79,7 @@ func (h *Handler) registerBueiRoutes(r chi.Router) {
 		r.Put("/favorites/{id}/title", h.bueiQuarkIngestFavoriteRename)
 		// buei:quark ingest local dir —— 本地目录模式（与网盘目录二选一）的文件列表
 		r.Get("/local-dir/files", h.bueiQuarkIngestLocalDirFiles)
+		r.Post("/local-dir/delete", h.bueiQuarkIngestLocalDirDelete)
 		r.Delete("/favorites/{id}", h.bueiQuarkIngestFavoriteDelete)
 		r.Post("/flatten", h.bueiQuarkIngestFlatten)
 		r.Post("/transfer", h.bueiQuarkIngestTransfer)

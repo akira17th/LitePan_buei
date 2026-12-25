@@ -72,6 +72,55 @@ func (s *Service) ListLocalDirFiles(dir string) ([]LocalDirFile, error) {
 	return out, nil
 }
 
+// DeleteLocalDirFiles 删除本地目录里勾选的条目（只删该目录下的直接子项，不递归删除目录）。
+func (s *Service) DeleteLocalDirFiles(dir string, relNames []string) (int, error) {
+	clean := normalizeLocalDir(dir)
+	if clean == "" {
+		return 0, domain.Errorf(domain.CodeValidation, "请先选择本地目录")
+	}
+	info, err := os.Stat(clean)
+	if err != nil || !info.IsDir() {
+		return 0, domain.Errorf(domain.CodeValidation, "本地目录不存在：%s", clean)
+	}
+	deleted := 0
+	for _, raw := range relNames {
+		name := strings.TrimSpace(raw)
+		if name == "" || name == "." || name == ".." {
+			continue
+		}
+		if strings.ContainsAny(name, `/\`) {
+			return deleted, domain.Errorf(domain.CodeValidation, "非法的文件名：%s", raw)
+		}
+		full := filepath.Join(clean, name)
+		target, statErr := os.Lstat(full)
+		if statErr != nil {
+			if os.IsNotExist(statErr) {
+				continue
+			}
+			return deleted, domain.Wrap(domain.CodeDriverError, statErr)
+		}
+		if target.IsDir() {
+			if rmErr := os.RemoveAll(full); rmErr != nil {
+				return deleted, domain.Wrap(domain.CodeDriverError, rmErr)
+			}
+		} else if rmErr := os.Remove(full); rmErr != nil && !os.IsNotExist(rmErr) {
+			return deleted, domain.Wrap(domain.CodeDriverError, rmErr)
+		}
+		deleted++
+	}
+	return deleted, nil
+}
+
+// removeLocalIngestedFile 在文件已成功进入光鸭后删除本地源文件（入库后清理）。
+func (s *Service) removeLocalIngestedFile(localPath string) {
+	if strings.TrimSpace(localPath) == "" {
+		return
+	}
+	if err := os.Remove(localPath); err != nil && !os.IsNotExist(err) {
+		s.logger().Warn("删除本地源文件失败", "path", localPath, "error", err)
+	}
+}
+
 // ingestLocalDir 是「用本地目录里已经下载好的文件直接秒传入库」的路径：
 // 不做下载，直接把本地文件送进秒传（或普传），随后执行同样的联动动作。
 func (s *Service) ingestLocalDir(
@@ -173,6 +222,8 @@ func (s *Service) ingestLocalDir(
 			}
 			result.Uploaded++
 			s.progress.setFileStage(progressID, file.FileID, FileStageUploaded, "")
+			// 入库后清理本地源文件。
+			s.removeLocalIngestedFile(localPath)
 			continue
 		}
 
@@ -191,6 +242,8 @@ func (s *Service) ingestLocalDir(
 		}
 		result.Flashed++
 		s.progress.setFileStage(progressID, file.FileID, FileStageFlashed, "")
+		// 入库后清理本地源文件。
+		s.removeLocalIngestedFile(localPath)
 	}
 	result.Moved = result.Flashed + result.Uploaded
 
