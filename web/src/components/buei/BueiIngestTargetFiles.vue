@@ -57,6 +57,12 @@ function kindLabel(item: FileItem) {
   return INGEST_KIND_LABELS[kindOf(item)];
 }
 
+// 修改时间拆成「日期 / 时分秒」两行显示，与项目目录对照表保持一致。
+function timeParts(value?: string) {
+  const [date, clock] = (value ? formatTime(value) : "-").split(" ");
+  return { date: date || "-", clock: clock || "" };
+}
+
 function kindIcon(item: FileItem) {
   return item.is_dir ? "folder" : INGEST_KIND_ICONS[kindOf(item)];
 }
@@ -219,24 +225,18 @@ onBeforeUnmount(() => {
               <SvgIcon v-if="sortKey === 'name'" :name="sortIcon('name')" :size="11" />
             </th>
             <th
-              class="btf__th btf__col-kind"
-              :class="{ 'is-sorted': sortKey === 'kind' }"
-              :aria-sort="ariaSort('kind')"
-              title="点击切换升序或降序"
-              @click="toggleSort('kind')"
-            >
-              类型
-              <SvgIcon v-if="sortKey === 'kind'" :name="sortIcon('kind')" :size="11" />
-            </th>
-            <th
-              class="btf__th btf__col-size"
-              :class="{ 'is-sorted': sortKey === 'size' }"
+              class="btf__th btf__col-kindsize"
+              :class="{ 'is-sorted': sortKey === 'size' || sortKey === 'kind' }"
               :aria-sort="ariaSort('size')"
               title="点击切换升序或降序"
               @click="toggleSort('size')"
             >
-              大小
-              <SvgIcon v-if="sortKey === 'size'" :name="sortIcon('size')" :size="11" />
+              类型 / 大小
+              <SvgIcon
+                v-if="sortKey === 'size' || sortKey === 'kind'"
+                :name="sortIcon('size')"
+                :size="11"
+              />
             </th>
             <th
               class="btf__th btf__col-time"
@@ -261,12 +261,17 @@ onBeforeUnmount(() => {
                 <span v-if="item.is_dir" class="btf__folder-tag">文件夹</span>
               </div>
             </td>
-            <td class="btf__col-kind"><span class="btf__kind">{{ kindLabel(item) }}</span></td>
-            <td class="btf__col-size">{{ item.is_dir ? "-" : formatSize(item.size) }}</td>
-            <td class="btf__col-time">{{ formatTime(item.mod_time) }}</td>
+            <td class="btf__col-kindsize">
+              <span class="btf__kind">{{ kindLabel(item) }}</span>
+              <span class="btf__size">{{ item.is_dir ? "-" : formatSize(item.size) }}</span>
+            </td>
+            <td class="btf__col-time">
+              <span class="btf__date">{{ timeParts(item.mod_time).date }}</span>
+              <span class="btf__clock">{{ timeParts(item.mod_time).clock }}</span>
+            </td>
           </tr>
           <tr v-if="!sortedItems.length">
-            <td colspan="4" class="btf__state">目标文件夹为空</td>
+            <td colspan="3" class="btf__state">目标文件夹为空</td>
           </tr>
         </tbody>
       </table>
@@ -382,16 +387,43 @@ onBeforeUnmount(() => {
   border-bottom: none;
 }
 
-.btf__col-kind {
-  width: 58px;
+/* 类型与大小合并为一列：上类型、下大小（两行紧凑显示）。 */
+.btf__col-kindsize {
+  width: 72px;
+  padding-left: 6px !important;
+  padding-right: 6px !important;
+  white-space: nowrap;
 }
 
-.btf__col-size {
-  width: 82px;
+.btf__col-kindsize .btf__kind,
+.btf__col-kindsize .btf__size {
+  display: block;
+  line-height: 1.35;
+}
+
+.btf__col-kindsize .btf__size {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .btf__col-time {
-  width: 146px;
+  width: 84px;
+  padding-left: 6px !important;
+  padding-right: 8px !important;
+  color: var(--text-muted);
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.btf__date,
+.btf__clock {
+  display: block;
+}
+
+.btf__clock {
+  font-size: 10.5px;
+  opacity: 0.78;
+  font-variant-numeric: tabular-nums;
 }
 
 .btf__fileicon {
@@ -453,11 +485,13 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 
+/* 名称宽度不足时自动换行，始终完整显示（不截断、不省略号）。
+   用 break-all 让每行铺满列宽：break-word 会优先在连字符处折行，右侧留下大片空白。 */
 .btf__name {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-all;
 }
 
 .btf__folder-tag {
@@ -515,12 +549,7 @@ onBeforeUnmount(() => {
   }
 
   .btf__name {
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    overflow: hidden;
     white-space: normal;
-    word-break: break-all;
   }
 }
 

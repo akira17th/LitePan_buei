@@ -3457,6 +3457,12 @@ async function refreshCurrentFolder() {
   await loadFolder(id, currentFolderPath.value);
 }
 
+// 修改时间拆成「日期 / 时分秒」两行显示（与目标文件夹表格、项目目录对照表一致）。
+function timeParts(value?: string) {
+  const [date, clock] = (value ? formatTime(value) : "-").split(" ");
+  return { date: date || "-", clock: clock || "" };
+}
+
 function toggleSort(key: SortKey) {
   if (sortKey.value !== key) {
     sortKey.value = key;
@@ -4972,13 +4978,17 @@ onBeforeUnmount(() => {
                     名称
                     <SvgIcon v-if="sortKey === 'name'" :name="sortDir === 'asc' ? 'chevron-up' : 'chevron-down'" :size="11" />
                   </th>
-                  <th class="gys__col-kind gys__th-sort" :class="{ 'is-sorted': sortKey === 'kind' }" @click="toggleSort('kind')">
-                    类型
-                    <SvgIcon v-if="sortKey === 'kind'" :name="sortDir === 'asc' ? 'chevron-up' : 'chevron-down'" :size="11" />
-                  </th>
-                  <th class="gys__col-size gys__th-sort" :class="{ 'is-sorted': sortKey === 'size' }" @click="toggleSort('size')">
-                    大小
-                    <SvgIcon v-if="sortKey === 'size'" :name="sortDir === 'asc' ? 'chevron-up' : 'chevron-down'" :size="11" />
+                  <th
+                    class="gys__col-kindsize gys__th-sort"
+                    :class="{ 'is-sorted': sortKey === 'kind' || sortKey === 'size' }"
+                    @click="toggleSort('size')"
+                  >
+                    类型 / 大小
+                    <SvgIcon
+                      v-if="sortKey === 'size' || sortKey === 'kind'"
+                      :name="sortDir === 'asc' ? 'chevron-up' : 'chevron-down'"
+                      :size="11"
+                    />
                   </th>
                   <th class="gys__col-time gys__th-sort" :class="{ 'is-sorted': sortKey === 'time' }" @click="toggleSort('time')">
                     修改时间
@@ -5088,14 +5098,17 @@ onBeforeUnmount(() => {
                       <span v-if="ancestorSelected" class="gys__included-tag">已包含</span>
                     </div>
                   </td>
-                  <td class="gys__col-kind">
+                  <td class="gys__col-kindsize">
                     <span class="gys__kind">{{ kindLabels[item.kind] }}</span>
+                    <span class="gys__size">{{ item.is_dir ? "-" : formatSize(item.size) }}</span>
                   </td>
-                  <td class="gys__col-size">{{ item.is_dir ? "-" : formatSize(item.size) }}</td>
-                  <td class="gys__col-time">{{ formatTime(item.mod_time) }}</td>
+                  <td class="gys__col-time">
+                    <span class="gys__date">{{ timeParts(item.mod_time).date }}</span>
+                    <span class="gys__clock">{{ timeParts(item.mod_time).clock }}</span>
+                  </td>
                 </tr>
                 <tr v-if="!pageItems.length">
-                  <td colspan="5" class="gys__noresult">
+                  <td colspan="4" class="gys__noresult">
                     {{ keyword ? "没有匹配的文件" : provider === "quark" ? "收藏文件夹为空" : "此文件夹为空" }}
                   </td>
                 </tr>
@@ -6605,7 +6618,7 @@ onBeforeUnmount(() => {
 
 .gys__row.is-processed .gys__name,
 .gys__row.is-processed .gys__kind,
-.gys__row.is-processed .gys__col-size,
+.gys__row.is-processed .gys__size,
 .gys__row.is-processed .gys__col-time {
   color: var(--text-muted);
 }
@@ -6615,23 +6628,47 @@ onBeforeUnmount(() => {
 }
 
 .gys__col-check {
-  width: 30px;
+  width: 28px;
   padding-right: 0 !important;
 }
 
-.gys__col-kind {
-  width: 60px;
+/* 类型与大小合并为一列：上类型、下大小（两行紧凑显示）。 */
+.gys__col-kindsize {
+  width: 72px;
+  padding-left: 6px !important;
+  padding-right: 6px !important;
+  white-space: nowrap;
 }
 
-.gys__col-size {
-  width: 80px;
-  text-align: right !important;
+.gys__col-kindsize .gys__kind,
+.gys__col-kindsize .gys__size {
+  display: block;
+  line-height: 1.35;
+}
+
+.gys__col-kindsize .gys__size {
   color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .gys__col-time {
-  width: 132px;
+  width: 84px;
+  padding-left: 6px !important;
+  padding-right: 8px !important;
   color: var(--text-muted);
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.gys__date,
+.gys__clock {
+  display: block;
+}
+
+.gys__clock {
+  font-size: 10.5px;
+  opacity: 0.78;
+  font-variant-numeric: tabular-nums;
 }
 
 .gys__check {
@@ -6740,12 +6777,15 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 
+/* 名称宽度不足时自动换行，始终完整显示（不截断、不省略号）。
+   用 break-all 让每行铺满列宽：break-word 会优先在连字符处折行，右侧留下大片空白。 */
 .gys__name,
 .gys__name-new {
-  display: flex;
-  align-items: baseline;
+  display: block;
   min-width: 0;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-all;
 }
 
 .gys__name {
@@ -6753,14 +6793,11 @@ onBeforeUnmount(() => {
 }
 
 .gys__name-stem {
-  flex: 0 1 auto;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .gys__name-ext {
-  flex: 0 0 auto;
+  white-space: nowrap;
 }
 
 .gys__name-sub {
@@ -8398,16 +8435,12 @@ onBeforeUnmount(() => {
     min-width: 460px;
   }
 
-  .gys__pair--source .gys__col-kind {
-    width: 52px;
-  }
-
-  .gys__pair--source .gys__col-size {
-    width: 72px;
+  .gys__pair--source .gys__col-kindsize {
+    width: 68px;
   }
 
   .gys__pair--source .gys__col-time {
-    width: 112px;
+    width: 80px;
   }
 
   .gys__targetcol :deep(.btf__table) {
@@ -8415,7 +8448,7 @@ onBeforeUnmount(() => {
   }
 
   .gys__targetcol :deep(.btf__col-time) {
-    width: 132px;
+    width: 80px;
   }
 }
 
@@ -8495,22 +8528,10 @@ onBeforeUnmount(() => {
     min-width: 520px;
   }
 
-  /* 名称允许折行，最多两行，避免长片名被压成一段省略号。 */
-  .gys__name {
+  /* 名称自动换行完整显示（不截断），窄屏同样保持完整。 */
+  .gys__name,
+  .gys__name-new {
     white-space: normal;
-  }
-
-  .gys__name-stem {
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    overflow: hidden;
-    white-space: normal;
-    word-break: break-all;
-  }
-
-  .gys__name-new .gys__name-stem {
-    -webkit-line-clamp: 1;
   }
 }
 </style>
